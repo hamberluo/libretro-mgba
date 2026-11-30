@@ -131,9 +131,8 @@ static float gxaVolume = 1.f;
 static bool gxaAudible = true;
 static struct mAudioBuffer gxaMix;
 static bool gxaMixReady;
-// GXA's game gain (GAMEVOL x DUCK) as heard: it glides to GXAGameGain a frame at a time (Q16, ~8 ms at 65 kHz) instead of
-// stepping at a chunk: a voice's start or end ducked the music in one sample, a click whenever the music was loud
-// there (Langrisser II: the prologue's narration on the route screen and its stop as map 1 opens, 2026-11-30)
+// The game gain glides to GXAGameGain per sample (~8 ms at 65 kHz): stepped at a chunk, a voice's start or end
+// clicked whenever the music was loud there
 struct GainGlide { int32_t now; bool set; };
 static struct GainGlide gxaGameGlide, gxaBgmGlide;
 static inline int32_t _glide(struct GainGlide* g, int32_t target) {
@@ -142,7 +141,7 @@ static inline int32_t _glide(struct GainGlide* g, int32_t target) {
 		g->set = true;
 	}
 	g->now += ((target << 16) - g->now) >> 9;
-	return g->now >> 8;   // Q8 x 256: x 65536 = unity
+	return g->now >> 8;   // 65536 = unity
 }
 static void _gxaDetach(void);
 static struct mAudioBuffer* _gxaMixInto(struct mAudioBuffer* game);
