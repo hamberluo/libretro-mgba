@@ -131,6 +131,19 @@ static float gxaVolume = 1.f;
 static bool gxaAudible = true;
 static struct mAudioBuffer gxaMix;
 static bool gxaMixReady;
+// GXA's game gain (GAMEVOL x DUCK) as heard: it glides to GXAGameGain a frame at a time (Q16, ~8 ms at 65 kHz) instead of
+// stepping at a chunk: a voice's start or end ducked the music in one sample, a click whenever the music was loud
+// there (Langrisser II: the prologue's narration on the route screen and its stop as map 1 opens, 2026-11-30)
+struct GainGlide { int32_t now; bool set; };
+static struct GainGlide gxaGameGlide, gxaBgmGlide;
+static inline int32_t _glide(struct GainGlide* g, int32_t target) {
+	if (!g->set) {
+		g->now = target << 16;
+		g->set = true;
+	}
+	g->now += ((target << 16) - g->now) >> 9;
+	return g->now >> 8;   // Q8 x 256: x 65536 = unity
+}
 static void _gxaDetach(void);
 static struct mAudioBuffer* _gxaMixInto(struct mAudioBuffer* game);
 static struct RetroLink* activeLink; // not `link`: that would clash with POSIX link() from <unistd.h>
@@ -1644,6 +1657,7 @@ void retro_deinit(void) {
 		mAudioBufferDeinit(&gxaMix);
 		gxaMixReady = false;
 	}
+	gxaGameGlide.set = gxaBgmGlide.set = false;
 	if (outputBuffer) {
 #ifdef _3DS
 		linearFree(outputBuffer);
@@ -2207,14 +2221,18 @@ static struct mAudioBuffer* _gxaMixInto(struct mAudioBuffer* game) {
 		mAudioBufferInit(&gxaMix, 0x4000, 2);
 		gxaMixReady = true;
 	}
-	int32_t gain = GXAGameGain(gxa);
+	int32_t target = GXAGameGain(gxa);
 	int32_t vol = (int32_t) (gxaVolume * 256);
 	size_t n;
 	while ((n = mAudioBufferRead(game, g, CHUNK)) > 0) {
 		size_t got = GXARead(gxa, x, n);
 		size_t i;
+		int32_t gain = 0;
 		for (i = 0; i < n * 2; ++i) {
-			int32_t s = g[i] * gain / 256 + (i < got * 2 ? x[i] * vol / 256 : 0);
+			if (!(i & 1)) {
+				gain = _glide(&gxaGameGlide, target);
+			}
+			int32_t s = (int32_t) ((int64_t) g[i] * gain / 65536) + (i < got * 2 ? x[i] * vol / 256 : 0);
 			g[i] = s > 32767 ? 32767 : s < -32768 ? -32768 : s;
 		}
 		mAudioBufferWrite(&gxaMix, g, n);
@@ -3235,10 +3253,13 @@ RETRO_API size_t retro_bgm_read(int16_t* out, size_t max_frames) {
 	size_t n = realtimeBgm ? RealtimeBgmRead(realtimeBgm, out, max_frames) : 0;
 	if (gxa) {
 		// the music is the game's own sound: GAMEVOL and DUCK apply
-		int32_t gain = GXAGameGain(gxa);
+		int32_t target = GXAGameGain(gxa), gain = 0;
 		size_t i;
 		for (i = 0; i < n * 2; ++i) {
-			out[i] = out[i] * gain / 256;
+			if (!(i & 1)) {
+				gain = _glide(&gxaBgmGlide, target);
+			}
+			out[i] = (int16_t) ((int64_t) out[i] * gain / 65536);
 		}
 	}
 	return n;

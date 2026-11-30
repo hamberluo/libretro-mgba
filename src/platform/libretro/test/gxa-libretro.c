@@ -179,6 +179,8 @@ static void gxa_libretro_duck(void) {
 	CHECK(game > 500);
 	core->busWrite16(core, REG(0xC), 64);
 	play(1, 0);   // a channel plays, silent: only the duck shows
+	n = runCapture(0, 1);
+	CHECK(n > 256 && rms(captured, 64) > game / 2);   // the music glides down: stepped at once, it clicked when loud
 	n = runCapture(2, 10);
 	NEAR(rms(captured, n), game / 4, game / 4 * 0.05);
 	retro_unload_game();
