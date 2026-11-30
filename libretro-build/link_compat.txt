@@ -113,3 +113,5 @@ b0d2f675f2fce45a 3b52706bfa2141f6
 0aa714a67d6deb00 3b52706bfa2141f6
 # GXA 1.1 PACKVER (src/gba/gxa.c registers only, no link path). link-compat passes.
 eded5ebe92a14d2d 3b52706bfa2141f6
+# GXA duck glide (src/platform/libretro/libretro.c audio mix only, no link path). link-compat passes.
+aa931ec7eef7342a 3b52706bfa2141f6
