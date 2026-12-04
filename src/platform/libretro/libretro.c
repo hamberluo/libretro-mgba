@@ -1930,27 +1930,22 @@ void retro_run(void) {
 		if (gxa) {
 			coreBuffer = _gxaMixInto(coreBuffer);
 		}
-        int coreSamplesAvail = mAudioBufferAvailable(coreBuffer);
-        if (coreSamplesAvail > 0) {
-            unsigned coreSampleRate = shown->audioSampleRate(shown);
-            size_t samplesProduced;
-            if (coreSampleRate != targetSampleRate) {
-                /* Resample generated audio */
-                mAudioResamplerSetSource(&audioResampler, coreBuffer, coreSampleRate, true);
-                mAudioResamplerProcess(&audioResampler);
-                /* Output resampled audio */
-                size_t samplesAvail = mAudioBufferAvailable(&audioResampleBuffer);
-                samplesProduced = mAudioBufferRead(&audioResampleBuffer, audioSampleBuffer, samplesAvail);
-            } else {
-                samplesProduced = mAudioBufferRead(coreBuffer, audioSampleBuffer, coreSamplesAvail);
-            }
-            if (samplesProduced > 0) {
-                if (audioLowPassEnabled) {
-                    _audioLowPassFilter(audioSampleBuffer, samplesProduced);
-                }
-                audioCallback(audioSampleBuffer, samplesProduced);
-            }
-        }
+		struct mAudioBuffer* out = coreBuffer;
+		unsigned coreSampleRate = shown->audioSampleRate(shown);
+		if (coreSampleRate != targetSampleRate && mAudioBufferAvailable(coreBuffer) > 0) {
+			mAudioResamplerSetSource(&audioResampler, coreBuffer, coreSampleRate, true);
+			mAudioResamplerProcess(&audioResampler);
+			out = &audioResampleBuffer;
+		}
+		// Unresampled, the source (core, shadow or mix buffer) can hold more
+		// than the output buffer.
+		size_t n;
+		while ((n = mAudioBufferRead(out, audioSampleBuffer, audioSampleBufferSize / 2)) > 0) {
+			if (audioLowPassEnabled) {
+				_audioLowPassFilter(audioSampleBuffer, n);
+			}
+			audioCallback(audioSampleBuffer, n);
+		}
 	}
 #endif
 #ifdef M_CORE_GB
