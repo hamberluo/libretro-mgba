@@ -115,3 +115,5 @@ b0d2f675f2fce45a 3b52706bfa2141f6
 eded5ebe92a14d2d 3b52706bfa2141f6
 # GXA duck glide (src/platform/libretro/libretro.c audio mix only, no link path). link-compat passes.
 b0a5671cb6012f1d 3b52706bfa2141f6
+# Realtime BGM picks the m4a copy the game runs (realtime-bgm shadows only, no link path). link-compat passes.
+6931e5583a054f22 3b52706bfa2141f6
