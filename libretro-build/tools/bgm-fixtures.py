@@ -11,12 +11,16 @@ usage: bgm-fixtures.py <rom dir> > realtime-bgm-fixtures.h
 import struct
 import sys
 
-# name, file, (SoundMain, VSync, MPlayStart, MPlayStop) from `bgm-smoke find` with SEMANTIC=1
+# name, file, (SoundMain, VSync, MPlayStart, MPlayStop) from `bgm-smoke find` with SEMANTIC=1, then any
+# further driver copies; the table records the first, which RealtimeBgmLocate returns
 CASES = [
     ("firered", "Pokemon FireRed.gba", (0x081DC020, 0x081DC9D4, 0x081DD858, 0x081DD93C)),
     ("minish", "Legend of Zelda, The - The Minish Cap.gba", (0x080AF320, 0x080B0674, 0x080B0750, 0x080B0834)),
     ("heart_and_soul", "Pokemon Heart and Soul.gba", (0x0824D1C4, 0x0824DF40, 0x0817D3C4, 0x0817D5FC)),
     ("boktai", "Boktai - The Sun Is in Your Hand.gba", (0x081D513C, 0x081D5790, 0x081D65A4, 0x081D6688)),
+    # Two copies: the original is dead code, the game runs the second.
+    ("epsilon", "Pokemon Epsilon.gba", (0x08052CD4, 0x08053688, 0x0805450C, 0x080545F0),
+     (0x08BC3DD0, 0x08BC4B44, 0x08BC59FC, 0x08BC5AE0)),
 ]
 
 
@@ -81,9 +85,9 @@ def main():
            "\tconst struct BgmFixtureSlice* slices;", "\tsize_t count;",
            "\tuint32_t soundMain, soundVSync, mplayStart, mplayStop;", "};", ""]
     table = []
-    for name, file, entries in CASES:
+    for name, file, entries, *more in CASES:
         rom = open(f"{sys.argv[1]}/{file}", "rb").read()
-        spans = regions(entries)
+        spans = sorted(span for copy in [entries] + more for span in regions(copy))
         slices = spans + bl_sites(rom, spans)
         refs = []
         for i, (a, b) in enumerate(slices):

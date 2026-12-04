@@ -93,7 +93,33 @@ static void locate_truncated_rom(void) {
 	free(rom);
 }
 
+static uint8_t iwram[0x8000];
+
+static uint8_t readIwram(void* ctx, uint32_t a) {
+	(void) ctx;
+	return a - 0x03000000 < sizeof(iwram) ? iwram[a - 0x03000000] : 0;
+}
+
+// Epsilon keeps the original driver as dead code: its SoundMain jumps to an
+// IWRAM mixer nobody copied, and running it fell back for the session.
+static void locate_live_copy_epsilon(void) {
+	const struct BgmFixture* f = fixture("epsilon");
+	uint8_t* rom = image(f, f->romSize);
+	struct RealtimeBgmM4a m;
+	CHECK(RealtimeBgmLocate(rom, f->romSize, &m) == RETRO_BGM_OK);
+	memset(iwram, 0, sizeof(iwram));
+	CHECK(!RealtimeBgmLocateLive(rom, f->romSize, readIwram, NULL, &m));
+	memcpy(&iwram[0x1D08], &rom[0xBC3E4C], 32); // what the game's SoundInit copies
+	CHECK(RealtimeBgmLocateLive(rom, f->romSize, readIwram, NULL, &m));
+	CHECK(m.soundMain == 0x08BC3DD0);
+	CHECK(m.soundVSync == 0x08BC4B44);
+	CHECK(m.mplayStart == 0x08BC59FC);
+	CHECK(m.mplayStop == 0x08BC5AE0);
+	free(rom);
+}
+
 int main(void) {
+	locate_live_copy_epsilon();
 	locate_agbcc_firered();
 	locate_c_vsync_minish();
 	locate_gcc_heart_and_soul();

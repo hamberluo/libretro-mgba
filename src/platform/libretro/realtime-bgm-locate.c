@@ -14,6 +14,7 @@
 struct Scan {
 	const uint8_t* rom;
 	size_t size;
+	size_t start; // where the function searches begin
 };
 
 // Out-of-range reads give 0, a plain `movs r0, r0` that matches nothing below.
@@ -111,7 +112,7 @@ static size_t entryOf(const struct Scan* s, size_t push) {
 static uint32_t findSoundMain(const struct Scan* s) {
 	static const int16_t pat[] = { -1, 0x48, 0x00, 0x68, -1, 0x4A, 0x03, 0x68, 0x9A, 0x42, -1, 0xD0, 0x70, 0x47, 0x01, 0x33, 0x03, 0x60 };
 	const size_t n = sizeof(pat) / sizeof(pat[0]);
-	for (size_t off = 0; off + n <= s->size; off += 2) {
+	for (size_t off = s->start; off + n <= s->size; off += 2) {
 		size_t i;
 		for (i = 0; i < n && (pat[i] < 0 || s->rom[off + i] == pat[i]); ++i)
 			;
@@ -125,7 +126,7 @@ static uint32_t findSoundMain(const struct Scan* s) {
 // SoundVSync: loads SOUND_INFO_PTR, checks the ident (cmp ID, or add -ID when
 // written in C), then decrements the pcmDmaCounter byte at +4.
 static uint32_t findVSync(const struct Scan* s) {
-	for (size_t off = 0; off + 64 < s->size; off += 2) {
+	for (size_t off = s->start; off + 64 < s->size; off += 2) {
 		if (litAt(s, off) != SOUND_INFO_PTR) {
 			continue;
 		}
@@ -163,7 +164,7 @@ static uint32_t findVSync(const struct Scan* s) {
 // halfword (agbcc) or the merged word 0x01000096 (gcc), in a body that also
 // writes the player's ident lock at +0x34.
 static uint32_t findMPlayStart(const struct Scan* s) {
-	for (size_t off = 0; off + 64 < s->size; off += 2) {
+	for (size_t off = s->start; off + 64 < s->size; off += 2) {
 		uint16_t t = h16(s, off);
 		int rt = (t >> 8) & 7;
 		bool tempo = false;
@@ -238,30 +239,75 @@ void RealtimeBgmSetLocateOverrideForTesting(const struct RealtimeBgmM4a* m4a) {
 	locateOverride = m4a;
 }
 
-enum retro_bgm_status RealtimeBgmLocate(const uint8_t* rom, size_t romSize, struct RealtimeBgmM4a* out) {
-	struct Scan s = { rom, romSize };
-	if (locateOverride) {
-		*out = *locateOverride;
-		return RETRO_BGM_OK;
-	}
+static enum retro_bgm_status locate(const struct Scan* s, struct RealtimeBgmM4a* out) {
 	memset(out, 0, sizeof(*out));
-	out->soundMain = findSoundMain(&s);
+	out->soundMain = findSoundMain(s);
 	if (!out->soundMain) {
 		return RETRO_BGM_NOT_M4A;
 	}
-	out->soundVSync = findVSync(&s);
+	out->soundVSync = findVSync(s);
 	if (!out->soundVSync) {
 		return RETRO_BGM_LOCATE_VSYNC;
 	}
-	out->mplayStart = findMPlayStart(&s);
+	out->mplayStart = findMPlayStart(s);
 	if (!out->mplayStart) {
 		return RETRO_BGM_LOCATE_MPLAY_START;
 	}
-	out->mplayStop = findMPlayStop(&s, out->mplayStart);
+	out->mplayStop = findMPlayStop(s, out->mplayStart);
 	if (!out->mplayStop) {
 		return RETRO_BGM_LOCATE_MPLAY_STOP;
 	}
 	return RETRO_BGM_OK;
+}
+
+enum retro_bgm_status RealtimeBgmLocate(const uint8_t* rom, size_t romSize, struct RealtimeBgmM4a* out) {
+	if (locateOverride) {
+		*out = *locateOverride;
+		return RETRO_BGM_OK;
+	}
+	struct Scan s = { rom, romSize, 0 };
+	return locate(&s, out);
+}
+
+#define MIXER_PROBE 16
+
+// SoundMain ends in `ldr r3, =mixer + 1; bx r3`: a dead copy's IWRAM mixer was never
+// written (Unbound repoints its own elsewhere, so no ROM compare). No tail: nothing to check.
+static bool mixerLoaded(const struct Scan* s, uint32_t soundMain, RealtimeBgmRead8 readBus, void* ctx) {
+	size_t at = soundMain - ROM_BASE;
+	for (size_t off = at; off < at + 0x80; off += 2) {
+		if (h16(s, off + 2) != 0x4718 || (h16(s, off) & 0xFF00) != 0x4B00) {
+			continue;
+		}
+		uint32_t mixer = (uint32_t) litAt(s, off) & ~1u;
+		for (uint32_t i = 0; i < MIXER_PROBE; ++i) {
+			if (readBus(ctx, mixer + i)) {
+				return true;
+			}
+		}
+		return false;
+	}
+	return true;
+}
+
+bool RealtimeBgmLocateLive(const uint8_t* rom, size_t romSize, RealtimeBgmRead8 readBus, void* ctx,
+                           struct RealtimeBgmM4a* m4a) {
+	struct Scan s = { rom, romSize, 0 };
+	struct RealtimeBgmM4a copy = *m4a;
+	while (!mixerLoaded(&s, copy.soundMain, readBus, ctx)) {
+		s.start = copy.soundMain - ROM_BASE + 2;
+		uint32_t next = findSoundMain(&s);
+		if (!next) {
+			return false;
+		}
+		// An added copy is one block: its functions follow its SoundMain.
+		s.start = next - ROM_BASE;
+		if (locate(&s, &copy) != RETRO_BGM_OK) {
+			return false;
+		}
+	}
+	*m4a = copy;
+	return true;
 }
 
 #define SONG_FINE 0xB1

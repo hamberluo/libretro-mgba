@@ -338,8 +338,21 @@ static bool tempoSettled(struct M4a* m, const struct RealtimeBgmShadow* bgm, con
 	return true;
 }
 
+static uint8_t mainRead8(void* ctx, uint32_t a) {
+	return bus8(((struct M4a*) ctx)->mainGba, a);
+}
+
 static bool ready(void* state, enum retro_bgm_status* fail) {
-	return readChain(state, fail);
+	struct M4a* m = state;
+	if (!readChain(m, fail)) {
+		return false;
+	}
+	// The chain is up, so the game's SoundInit has put its mixer in IWRAM.
+	if (!RealtimeBgmLocateLive(m->rom, m->romSize, mainRead8, m, &m->m4a)) {
+		*fail = RETRO_BGM_NOT_M4A;
+		return false;
+	}
+	return true;
 }
 
 // Parked: only our calls may wake it.

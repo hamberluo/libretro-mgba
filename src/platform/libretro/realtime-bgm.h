@@ -24,6 +24,12 @@ enum retro_bgm_status RealtimeBgmLocate(const uint8_t* rom, size_t romSize, stru
 
 typedef uint8_t (*RealtimeBgmRead8)(void* ctx, uint32_t address);
 
+// A hack may keep the original driver as dead code beside the one it runs
+// (Pokémon Epsilon). Moves `m4a` to the copy whose mixer the game's SoundInit
+// put in IWRAM, read through `readBus`; false if no copy's mixer is there.
+bool RealtimeBgmLocateLive(const uint8_t* rom, size_t romSize, RealtimeBgmRead8 readBus, void* ctx,
+                           struct RealtimeBgmM4a* m4a);
+
 // m4a has no music flag: music loops, has many tracks, or runs long.
 bool RealtimeBgmSongIsMusic(RealtimeBgmRead8 read8, void* ctx, uint32_t songHeader);
 
