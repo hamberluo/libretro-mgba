@@ -119,3 +119,5 @@ b0a5671cb6012f1d 3b52706bfa2141f6
 6931e5583a054f22 3b52706bfa2141f6
 # GXA 1.2 several packs (src/gba/gxa*.c, libretro.c pack loading only, no link path). link-compat passes.
 f4756a4339364901 3b52706bfa2141f6
+# GXA 1.2 MUSIC: music channels at 1x on the realtime lane (src/gba/gxa*.c, libretro.c bgm lane only, no link path). link-compat passes.
+3b0287b86b813323 3b52706bfa2141f6

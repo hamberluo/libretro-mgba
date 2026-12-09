@@ -137,6 +137,8 @@ static bool gxaMixReady;
 // clicked whenever the music was loud there
 struct GainGlide { int32_t now; bool set; };
 static struct GainGlide gxaGameGlide, gxaBgmGlide;
+static double gxaLaneDue;   // output frames the lane owes (retro_bgm_run's frames at the output rate)
+static bool gxaLane;        // fast-forward with the realtime lane on: kept across game loads
 static inline int32_t _glide(struct GainGlide* g, int32_t target) {
 	if (!g->set) {
 		g->now = target << 16;
@@ -2190,6 +2192,7 @@ static void _gxaAttach(const char* path) {
 	}
 	gxa = GXACreate();
 	GXASetAudible(gxa, gxaAudible);
+	GXASetLane(gxa, gxaLane);
 	((struct GBA*) core->board)->gxa = gxa;
 	if (!path) {
 		return;
@@ -3260,6 +3263,11 @@ RETRO_API void retro_bgm_set_speed(double speed, bool enabled) {
 		RealtimeBgmSetSpeed(realtimeBgm, speed, enabled);
 		_realtimeBgmStatus();
 	}
+	gxaLane = enabled && speed > 1;   // the ROM's MUSIC channels keep 1x too (GXA 1.2)
+	gxaLaneDue = 0;
+	if (gxa) {
+		GXASetLane(gxa, gxaLane);
+	}
 }
 
 RETRO_API void retro_bgm_run(unsigned frames) {
@@ -3267,26 +3275,45 @@ RETRO_API void retro_bgm_run(unsigned frames) {
 		RealtimeBgmRun(realtimeBgm, frames);
 		_realtimeBgmStatus();
 	}
+	if (gxa && GXALaneActive(gxa)) {
+		// at the output rate, as the m4a lane
+		gxaLaneDue += frames * (double) targetSampleRate * core->frameCycles(core) / core->frequency(core);
+		unsigned n = (unsigned) gxaLaneDue;
+		gxaLaneDue -= n;
+		GXAProduceLane(gxa, n, targetSampleRate);
+	}
 }
 
 RETRO_API size_t retro_bgm_read(int16_t* out, size_t max_frames) {
 	size_t n = realtimeBgm ? RealtimeBgmRead(realtimeBgm, out, max_frames) : 0;
-	if (gxa) {
-		// the music is the game's own sound: GAMEVOL and DUCK apply
-		int32_t target = GXAGameGain(gxa), gain = 0;
-		size_t i;
-		for (i = 0; i < n * 2; ++i) {
-			if (!(i & 1)) {
-				gain = _glide(&gxaBgmGlide, target);
-			}
-			out[i] = (int16_t) ((int64_t) out[i] * gain / 65536);
-		}
+	if (!gxa) {
+		return n;
 	}
-	return n;
+	// the m4a music is the game's own sound: GAMEVOL and DUCK apply
+	int32_t target = GXAGameGain(gxa), gain = 0;
+	size_t i;
+	for (i = 0; i < n * 2; ++i) {
+		if (!(i & 1)) {
+			gain = _glide(&gxaBgmGlide, target);
+		}
+		out[i] = (int16_t) ((int64_t) out[i] * gain / 65536);
+	}
+	// the MUSIC channels at 1x (GXA 1.2), on top of it or alone
+	int16_t x[1024 * 2];
+	int32_t vol = (int32_t) (gxaVolume * 256);
+	size_t done = 0, got;
+	while (done < max_frames && (got = GXAReadLane(gxa, x, max_frames - done < 1024 ? max_frames - done : 1024)) > 0) {
+		for (i = 0; i < got * 2; ++i) {
+			int32_t v = (done * 2 + i < n * 2 ? out[done * 2 + i] : 0) + x[i] * vol / 256;
+			out[done * 2 + i] = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+		}
+		done += got;
+	}
+	return done > n ? done : n;
 }
 
 RETRO_API bool retro_bgm_active(void) {
-	return realtimeBgm && RealtimeBgmActive(realtimeBgm);
+	return (realtimeBgm && RealtimeBgmActive(realtimeBgm)) || (gxa && GXALaneActive(gxa));
 }
 
 /* GXA: see libretro_gxa.h. */

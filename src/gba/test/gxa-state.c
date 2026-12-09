@@ -93,6 +93,7 @@ static uint32_t pos(struct mCore* core) {
 
 static void gxa_state_roundtrip(void) {
 	struct mCore* core = load();
+	core->busWrite16(core, REG(0x60), 1 << 3);
 	play(core, 1);
 	run(core, 18, NULL);   // ~0.3 s
 	uint32_t saved = pos(core);
@@ -104,6 +105,7 @@ static void gxa_state_roundtrip(void) {
 	CHECK(mCoreLoadStateNamed(core, vf, 0));
 	CHECK(pos(core) == saved);
 	CHECK(core->busRead16(core, CH0(STATE)) == S_PLAYING);
+	CHECK(core->busRead16(core, REG(0x60)) == 1 << 3);   // MUSIC
 	size_t nb = run(core, 12, b);
 	CHECK(na == nb && na > 0);
 	size_t i;

@@ -10,6 +10,7 @@
 
 #include "../libretro_gxa.h"
 #include "../libretro_link.h"
+#include "../libretro_bgm.h"
 
 #include <mgba/core/core.h>
 #include <mgba-util/common.h>
@@ -202,6 +203,42 @@ static void gxa_libretro_reset(void) {
 	retro_unload_game();
 }
 
+// Fast-forward: the channels MUSIC names keep 1x on the realtime lane (GXA 1.2); the others keep the game's time
+static void gxa_libretro_music_lane(void) {
+	load("GXAT");
+	retro_gxa_load(fixture);
+	struct mCore* core = RetroCoreForTesting();
+	core->busWrite16(core, REG(0x60), 1 << 3);
+	core->busWrite16(core, REG(0x40), 2);   // channel 3: track 2, 880 Hz, looped
+	core->busWrite16(core, REG(0x42), 2);
+	retro_bgm_set_speed(4, true);
+	CHECK(retro_bgm_active());
+	int i;
+	for (i = 0; i < 60; ++i) {
+		retro_run();
+	}
+	CHECK(core->busRead16(core, REG(0x4C)) == 0);   // the game's frames do not move it
+	static int16_t lane[0x10000 * 2];
+	size_t n = 0, k;
+	for (i = 0; i < 15; ++i) {   // as the frontend: a read every tick
+		retro_bgm_run(2);
+		n += retro_bgm_read(&lane[n * 2], 0x10000 - n);
+	}
+	NEAR(core->busRead16(core, REG(0x4C)), 500, 20);
+	NEAR(n, outRate() / 2, outRate() / 50);
+	for (k = 0; k < n; ++k) {
+		lane[k] = lane[k * 2];
+	}
+	NEAR(freq(lane, n, outRate()), 880, 880 * 0.02);   // track 2's tone at 1x
+	retro_bgm_set_speed(1, true);
+	CHECK(!retro_bgm_active());
+	retro_run();
+	CHECK(core->busRead16(core, REG(0x4C)) > 500);   // back on the game's time
+	retro_bgm_set_speed(4, false);   // the user's switch off: the game's time
+	CHECK(!retro_bgm_active());
+	retro_unload_game();
+}
+
 static void copyFile(const char* from, const char* to) {
 	FILE* in = fopen(from, "rb");
 	FILE* f = fopen(to, "wb");
@@ -291,6 +328,7 @@ int main(void) {
 	gxa_libretro_volume();
 	gxa_libretro_duck();
 	gxa_libretro_reset();
+	gxa_libretro_music_lane();
 	gxa_libretro_autoload();
 	gxa_libretro_link();
 	gxa_libretro_sha1_unpadded();

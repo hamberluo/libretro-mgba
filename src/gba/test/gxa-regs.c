@@ -189,7 +189,10 @@ static void gxa_regs_reserved(void) {
 		core->busWrite16(core, REG(off), 3);
 	}
 	CHECK(core->busRead16(core, REG(0x50)) == '1');   // PACKVER is read-only
-	for (off = 0x60; off < 0x80; off += 2) {
+	CHECK(core->busRead16(core, REG(0x60)) == 3);       // MUSIC
+	core->busWrite16(core, REG(0x60), 0xFFFF);
+	CHECK(core->busRead16(core, REG(0x60)) == 0xF);     // a bit a channel
+	for (off = 0x62; off < 0x80; off += 2) {
 		CHECK(core->busRead16(core, REG(off)) == 0);
 	}
 	CHECK(core->busRead16(core, CH(0, STATE)) == S_PLAYING);

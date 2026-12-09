@@ -57,9 +57,16 @@ uint16_t GXARead16(struct GXA*, uint32_t offset);
 void GXAWrite16(struct GXA*, uint32_t offset, uint16_t value);
 // Q8 (256 = unity): GAMEVOL, times DUCK while any channel plays.
 int32_t GXAGameGain(const struct GXA*);
-// Advances every channel by frames output frames at rate (emulated time) and renders them into a stereo ring.
+// Advances every channel by frames output frames at rate (emulated time) and renders them into a stereo ring;
+// with the lane on, the channels MUSIC names are left to GXAProduceLane.
 void GXAProduce(struct GXA*, unsigned frames, unsigned rate);
 size_t GXARead(struct GXA*, int16_t* stereo, size_t maxFrames);
+// Fast-forward (the frontend's realtime lane): the MUSIC channels advance by its wall clock instead, at 1x.
+// Turning it on or off drops what the lane had rendered.
+void GXASetLane(struct GXA*, bool lane);
+bool GXALaneActive(const struct GXA*);   // the lane is on and MUSIC names a channel
+void GXAProduceLane(struct GXA*, unsigned frames, unsigned rate);
+size_t GXAReadLane(struct GXA*, int16_t* stereo, size_t maxFrames);
 size_t GXAAvailable(const struct GXA*);
 // Drops the oldest rendered frames so that at most keep remain.
 void GXASkip(struct GXA*, size_t keep);

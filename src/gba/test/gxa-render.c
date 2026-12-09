@@ -220,6 +220,29 @@ static void gxa_render_skip(void) {
 	GXADestroy(gxa);
 }
 
+// Fast-forward's lane: the MUSIC channels advance only by GXAProduceLane, the others only by GXAProduce
+static void gxa_render_lane(void) {
+	struct GXA* gxa = create();
+	GXAWrite16(gxa, 0x60, 1 << 3);
+	play(gxa, 0, 2, 2);
+	play(gxa, 3, 2, 2);
+	GXASetLane(gxa, true);
+	CHECK(GXALaneActive(gxa));
+	run(gxa, NULL, RATE / 2, RATE);
+	NEAR(GXARead16(gxa, CH(0, POS)), 500, 2);
+	CHECK(GXARead16(gxa, CH(3, POS)) == 0);
+	GXAProduceLane(gxa, RATE / 4, RATE);
+	NEAR(GXARead16(gxa, CH(3, POS)), 250, 2);
+	NEAR(GXARead16(gxa, CH(0, POS)), 500, 2);
+	int16_t x[2 * 64];
+	CHECK(GXAReadLane(gxa, x, 64) == 64);
+	GXASetLane(gxa, false);
+	CHECK(!GXALaneActive(gxa));
+	run(gxa, NULL, RATE / 4, RATE);
+	NEAR(GXARead16(gxa, CH(3, POS)), 500, 2);
+	GXADestroy(gxa);
+}
+
 int main(void) {
 	gxa_render_tone();
 	gxa_render_end();
@@ -230,6 +253,7 @@ int main(void) {
 	gxa_render_rate_change();
 	gxa_render_mixed_formats();
 	gxa_render_skip();
+	gxa_render_lane();
 	printf("gxa-render: %s\n", failures ? "FAILED" : "ok");
 	return failures ? 1 : 0;
 }

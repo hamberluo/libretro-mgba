@@ -22,6 +22,7 @@ enum {
 	REG_HAS = 0x0E,       // since 1.2
 	REG_CHANNEL0 = 0x10,
 	REG_PACKVER = 0x50,   // 16 bytes of the manifest's version, since 1.1
+	REG_MUSIC = 0x60,     // the channels kept at 1x under fast-forward, since 1.2
 	PACKVER_LEN = 16,
 };
 
@@ -80,6 +81,12 @@ struct GXAChannel {
 	int cacheLen;
 };
 
+struct GXARing {
+	int16_t buf[GXA_RING * 2];
+	size_t read;
+	size_t count;
+};
+
 struct GXA {
 	struct GXAPack* packs[GXA_PACKS];
 	size_t nPacks;
@@ -88,10 +95,11 @@ struct GXA {
 	uint16_t gamevol;
 	uint16_t duck;
 	bool audible;
+	uint16_t music;
+	bool lane;   // fast-forward: the music channels run on the frontend's clock (GXAProduceLane), not the game's
 	struct GXAChannel ch[GXA_CHANNELS];
-	int16_t ring[GXA_RING * 2];
-	size_t ringRead;
-	size_t ringCount;
+	struct GXARing ring;
+	struct GXARing laneRing;
 };
 
 static void _close(struct GXAChannel* c) {
@@ -164,8 +172,9 @@ static void _reset(struct GXA* gxa) {
 	gxa->duck = GXA_UNITY;
 	gxa->handshake = 0;
 	gxa->has = 0;
-	gxa->ringRead = 0;
-	gxa->ringCount = 0;
+	gxa->music = 0;
+	gxa->ring.read = gxa->ring.count = 0;
+	gxa->laneRing.read = gxa->laneRing.count = 0;
 }
 
 struct GXA* GXACreate(void) {
@@ -285,6 +294,8 @@ uint16_t GXARead16(struct GXA* gxa, uint32_t offset) {
 		return gxa->duck;
 	case REG_HAS:
 		return _holder(gxa, gxa->has) ? 1 : 0;
+	case REG_MUSIC:
+		return gxa->music;
 	}
 	if (offset >= REG_PACKVER && offset < REG_PACKVER + PACKVER_LEN) {
 		const struct GXAPack* pack = _holder(gxa, gxa->has);
@@ -296,7 +307,7 @@ uint16_t GXARead16(struct GXA* gxa, uint32_t offset) {
 		return (i < n ? (uint8_t) v[i] : 0) | (i + 1 < n ? (uint8_t) v[i + 1] : 0) << 8;
 	}
 	if (offset < REG_CHANNEL0 || offset >= REG_CHANNEL0 + 0x10 * GXA_CHANNELS) {
-		return 0;   // 0x60-0x7F reserved
+		return 0;   // 0x62-0x7F reserved
 	}
 	struct GXAChannel* c = &gxa->ch[(offset - REG_CHANNEL0) >> 4];
 	switch (offset & 0xF) {
@@ -333,6 +344,9 @@ void GXAWrite16(struct GXA* gxa, uint32_t offset, uint16_t value) {
 		return;
 	case REG_HAS:
 		gxa->has = value;
+		return;
+	case REG_MUSIC:
+		gxa->music = value & ((1 << GXA_CHANNELS) - 1);
 		return;
 	}
 	if (offset < REG_CHANNEL0 || offset >= REG_CHANNEL0 + 0x10 * GXA_CHANNELS) {
@@ -442,7 +456,19 @@ static void _step(struct GXAChannel* c, float mix[2], bool audible, unsigned rat
 	}
 }
 
-void GXAProduce(struct GXA* gxa, unsigned frames, unsigned rate) {
+static void _put(struct GXARing* r, const float mix[2]) {
+	if (r->count == GXA_RING) {
+		r->read = (r->read + 1) % GXA_RING;
+		--r->count;
+	}
+	size_t w = (r->read + r->count) % GXA_RING;
+	r->buf[w * 2] = mix[0] > 32767 ? 32767 : mix[0] < -32768 ? -32768 : (int16_t) mix[0];
+	r->buf[w * 2 + 1] = mix[1] > 32767 ? 32767 : mix[1] < -32768 ? -32768 : (int16_t) mix[1];
+	++r->count;
+}
+
+// The channels in mask (playing), frames output frames at rate, into r.
+static void _produce(struct GXA* gxa, struct GXARing* r, unsigned mask, unsigned frames, unsigned rate) {
 	if (!rate) {
 		return;
 	}
@@ -451,55 +477,78 @@ void GXAProduce(struct GXA* gxa, unsigned frames, unsigned rate) {
 		float mix[2] = { 0, 0 };
 		size_t i;
 		for (i = 0; i < GXA_CHANNELS; ++i) {
-			if (gxa->ch[i].state & STATE_PLAYING) {
+			if ((mask >> i & 1) && (gxa->ch[i].state & STATE_PLAYING)) {
 				_step(&gxa->ch[i], mix, gxa->audible, rate);
 			}
 		}
-		if (gxa->ringCount == GXA_RING) {
-			gxa->ringRead = (gxa->ringRead + 1) % GXA_RING;
-			--gxa->ringCount;
-		}
-		size_t w = (gxa->ringRead + gxa->ringCount) % GXA_RING;
-		gxa->ring[w * 2] = mix[0] > 32767 ? 32767 : mix[0] < -32768 ? -32768 : (int16_t) mix[0];
-		gxa->ring[w * 2 + 1] = mix[1] > 32767 ? 32767 : mix[1] < -32768 ? -32768 : (int16_t) mix[1];
-		++gxa->ringCount;
+		_put(r, mix);
 	}
 }
 
-size_t GXARead(struct GXA* gxa, int16_t* stereo, size_t maxFrames) {
+static unsigned _laneMask(const struct GXA* gxa) {
+	return gxa->lane ? gxa->music : 0;
+}
+
+void GXAProduce(struct GXA* gxa, unsigned frames, unsigned rate) {
+	_produce(gxa, &gxa->ring, ((1 << GXA_CHANNELS) - 1) & ~_laneMask(gxa), frames, rate);
+}
+
+void GXAProduceLane(struct GXA* gxa, unsigned frames, unsigned rate) {
+	_produce(gxa, &gxa->laneRing, _laneMask(gxa), frames, rate);
+}
+
+static size_t _read(struct GXARing* r, int16_t* stereo, size_t maxFrames) {
 	size_t n = 0;
-	while (n < maxFrames && gxa->ringCount) {
-		stereo[n * 2] = gxa->ring[gxa->ringRead * 2];
-		stereo[n * 2 + 1] = gxa->ring[gxa->ringRead * 2 + 1];
-		gxa->ringRead = (gxa->ringRead + 1) % GXA_RING;
-		--gxa->ringCount;
+	while (n < maxFrames && r->count) {
+		stereo[n * 2] = r->buf[r->read * 2];
+		stereo[n * 2 + 1] = r->buf[r->read * 2 + 1];
+		r->read = (r->read + 1) % GXA_RING;
+		--r->count;
 		++n;
 	}
 	return n;
 }
 
+size_t GXARead(struct GXA* gxa, int16_t* stereo, size_t maxFrames) {
+	return _read(&gxa->ring, stereo, maxFrames);
+}
+
+size_t GXAReadLane(struct GXA* gxa, int16_t* stereo, size_t maxFrames) {
+	return _read(&gxa->laneRing, stereo, maxFrames);
+}
+
+void GXASetLane(struct GXA* gxa, bool lane) {
+	gxa->lane = lane;
+	gxa->laneRing.read = gxa->laneRing.count = 0;
+}
+
+bool GXALaneActive(const struct GXA* gxa) {
+	return _laneMask(gxa) != 0;
+}
+
 void GXASkip(struct GXA* gxa, size_t keep) {
-	if (gxa->ringCount > keep) {
-		gxa->ringRead = (gxa->ringRead + gxa->ringCount - keep) % GXA_RING;
-		gxa->ringCount = keep;
+	if (gxa->ring.count > keep) {
+		gxa->ring.read = (gxa->ring.read + gxa->ring.count - keep) % GXA_RING;
+		gxa->ring.count = keep;
 	}
 }
 
 size_t GXAAvailable(const struct GXA* gxa) {
-	return gxa->ringCount;
+	return gxa->ring.count;
 }
 
 void GXASetAudible(struct GXA* gxa, bool audible) {
 	gxa->audible = audible;
 }
 
-// Savestate item: version 1, the pack's id, the global registers, then per channel its
-// registers and play position. Little-endian, as mGBA's states.
-#define GXA_STATE_VERSION 1
+// Savestate item: version 2, the pack's id, the global registers, then per channel its
+// registers and play position, then MUSIC (version 1 ends before it). Little-endian, as mGBA's states.
+#define GXA_STATE_VERSION 2
 #define GXA_STATE_CHANNEL (8 + 1 + 8 * 3 + 4 * 2)
-#define GXA_STATE_SIZE (1 + 20 + 6 + GXA_STATE_CHANNEL * GXA_CHANNELS)
+#define GXA_STATE_SIZE_1 (1 + 20 + 6 + GXA_STATE_CHANNEL * GXA_CHANNELS)
+#define GXA_STATE_SIZE (GXA_STATE_SIZE_1 + 2)
 
-static uint8_t* _put(uint8_t* p, const void* v, size_t n) {
+static uint8_t* _putv(uint8_t* p, const void* v, size_t n) {
 	memcpy(p, v, n);
 	return p + n;
 }
@@ -515,24 +564,25 @@ void GXASerialize(struct GXA* gxa, struct mStateExtdataItem* item) {
 	*p++ = GXA_STATE_VERSION;
 	uint8_t id[20];
 	_packsId(gxa, id);
-	p = _put(p, id, 20);
-	p = _put(p, &gxa->handshake, 2);
-	p = _put(p, &gxa->gamevol, 2);
-	p = _put(p, &gxa->duck, 2);
+	p = _putv(p, id, 20);
+	p = _putv(p, &gxa->handshake, 2);
+	p = _putv(p, &gxa->gamevol, 2);
+	p = _putv(p, &gxa->duck, 2);
 	size_t i;
 	for (i = 0; i < GXA_CHANNELS; ++i) {
 		const struct GXAChannel* c = &gxa->ch[i];
-		p = _put(p, &c->track, 2);
-		p = _put(p, &c->vol, 2);
-		p = _put(p, &c->fade, 2);
-		p = _put(p, &c->state, 2);
+		p = _putv(p, &c->track, 2);
+		p = _putv(p, &c->vol, 2);
+		p = _putv(p, &c->fade, 2);
+		p = _putv(p, &c->state, 2);
 		*p++ = c->loop;
-		p = _put(p, &c->pos, 8);
-		p = _put(p, &c->elapsedMs, 8);
-		p = _put(p, &c->fadeLeftMs, 8);
-		p = _put(p, &c->cur, 4);
-		p = _put(p, &c->target, 4);
+		p = _putv(p, &c->pos, 8);
+		p = _putv(p, &c->elapsedMs, 8);
+		p = _putv(p, &c->fadeLeftMs, 8);
+		p = _putv(p, &c->cur, 4);
+		p = _putv(p, &c->target, 4);
 	}
+	p = _putv(p, &gxa->music, 2);
 	item->size = GXA_STATE_SIZE;
 	item->data = buf;
 	item->clean = free;
@@ -540,7 +590,11 @@ void GXASerialize(struct GXA* gxa, struct mStateExtdataItem* item) {
 
 void GXADeserialize(struct GXA* gxa, const struct mStateExtdataItem* item) {
 	_reset(gxa);
-	if (!item || item->size != GXA_STATE_SIZE || ((const uint8_t*) item->data)[0] != GXA_STATE_VERSION) {
+	if (!item) {
+		return;
+	}
+	uint8_t version = item->size ? ((const uint8_t*) item->data)[0] : 0;
+	if (!(version == 1 && item->size == GXA_STATE_SIZE_1) && !(version == 2 && item->size == GXA_STATE_SIZE)) {
 		return;
 	}
 	const uint8_t* p = (const uint8_t*) item->data + 1;
@@ -574,5 +628,8 @@ void GXADeserialize(struct GXA* gxa, const struct mStateExtdataItem* item) {
 				}
 			}
 		}
+	}
+	if (version == 2) {
+		_get(p, &gxa->music, 2);
 	}
 }
