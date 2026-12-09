@@ -117,3 +117,5 @@ eded5ebe92a14d2d 3b52706bfa2141f6
 b0a5671cb6012f1d 3b52706bfa2141f6
 # Realtime BGM picks the m4a copy the game runs (realtime-bgm shadows only, no link path). link-compat passes.
 6931e5583a054f22 3b52706bfa2141f6
+# GXA 1.2 several packs (src/gba/gxa*.c, libretro.c pack loading only, no link path). link-compat passes.
+f4756a4339364901 3b52706bfa2141f6
