@@ -19,6 +19,7 @@ enum {
 	REG_STATUS = 0x08,
 	REG_GAMEVOL = 0x0A,
 	REG_DUCK = 0x0C,
+	REG_HAS = 0x0E,       // since 1.2
 	REG_CHANNEL0 = 0x10,
 	REG_PACKVER = 0x50,   // 16 bytes of the manifest's version, since 1.1
 	PACKVER_LEN = 16,
@@ -52,7 +53,7 @@ enum {
 
 #define GXA_ID 0x5847
 #define GXA_ID1 0x3141
-#define GXA_VERSION 0x0101
+#define GXA_VERSION 0x0102
 #define GXA_UNITY 256
 #define GXA_CACHE 1024   // decoded source frames per channel
 #define GXA_RING 8192    // rendered output frames
@@ -80,7 +81,9 @@ struct GXAChannel {
 };
 
 struct GXA {
-	struct GXAPack* pack;
+	struct GXAPack* packs[GXA_PACKS];
+	size_t nPacks;
+	uint16_t has;
 	uint16_t handshake;
 	uint16_t gamevol;
 	uint16_t duck;
@@ -109,7 +112,11 @@ static bool _open(struct GXA* gxa, struct GXAChannel* c) {
 	size_t size;
 	int32_t loopFrame;
 	float gainDb;
-	if (!gxa->pack || !GXAPackTrack(gxa->pack, c->track, &data, &size, &loopFrame, &gainDb)) {
+	size_t p = 0;
+	while (p < gxa->nPacks && !GXAPackTrack(gxa->packs[p], c->track, &data, &size, &loopFrame, &gainDb)) {
+		++p;
+	}
+	if (p == gxa->nPacks) {
 		c->state = STATE_MISSING | STATE_ENDED;
 		return false;
 	}
@@ -156,6 +163,7 @@ static void _reset(struct GXA* gxa) {
 	gxa->gamevol = GXA_UNITY;
 	gxa->duck = GXA_UNITY;
 	gxa->handshake = 0;
+	gxa->has = 0;
 	gxa->ringRead = 0;
 	gxa->ringCount = 0;
 }
@@ -175,25 +183,84 @@ void GXADestroy(struct GXA* gxa) {
 	for (i = 0; i < GXA_CHANNELS; ++i) {
 		_close(&gxa->ch[i]);
 	}
-	GXAPackClose(gxa->pack);
+	GXASetPack(gxa, NULL);
 	free(gxa);
 }
 
-void GXASetPack(struct GXA* gxa, struct GXAPack* pack) {
+static void _endAll(struct GXA* gxa) {
 	size_t i;
 	for (i = 0; i < GXA_CHANNELS; ++i) {
 		if (gxa->ch[i].state & (STATE_PLAYING | STATE_PAUSED)) {
 			_stop(&gxa->ch[i], STATE_ENDED);
 		}
 	}
-	if (gxa->pack != pack) {
-		GXAPackClose(gxa->pack);
+}
+
+void GXASetPack(struct GXA* gxa, struct GXAPack* pack) {
+	_endAll(gxa);
+	size_t i;
+	for (i = 0; i < gxa->nPacks; ++i) {
+		if (gxa->packs[i] != pack) {
+			GXAPackClose(gxa->packs[i]);
+		}
 	}
-	gxa->pack = pack;
+	gxa->packs[0] = pack;
+	gxa->nPacks = pack ? 1 : 0;
+}
+
+bool GXAAddPack(struct GXA* gxa, struct GXAPack* pack) {
+	if (!pack || gxa->nPacks == GXA_PACKS) {
+		return false;
+	}
+	size_t i;
+	for (i = 0; i < gxa->nPacks; ++i) {
+		if (GXAPackOverlaps(gxa->packs[i], pack)) {
+			return false;
+		}
+	}
+	_endAll(gxa);
+	gxa->packs[gxa->nPacks++] = pack;
+	return true;
 }
 
 struct GXAPack* GXAGetPack(const struct GXA* gxa) {
-	return gxa->pack;
+	return gxa->nPacks ? gxa->packs[0] : NULL;
+}
+
+size_t GXAPackCount(const struct GXA* gxa) {
+	return gxa->nPacks;
+}
+
+struct GXAPack* GXAGetPackAt(const struct GXA* gxa, size_t i) {
+	return i < gxa->nPacks ? gxa->packs[i] : NULL;
+}
+
+// The pack holding id, NULL when none does.
+static struct GXAPack* _holder(const struct GXA* gxa, uint16_t id) {
+	const void* data;
+	size_t size;
+	int32_t loop;
+	float gain;
+	size_t i;
+	for (i = 0; i < gxa->nPacks; ++i) {
+		if (GXAPackTrack(gxa->packs[i], id, &data, &size, &loop, &gain)) {
+			return gxa->packs[i];
+		}
+	}
+	return NULL;
+}
+
+// The packs' ids xored: one pack's id is its own (states of 1.1 still match).
+static void _packsId(const struct GXA* gxa, uint8_t out[20]) {
+	memset(out, 0, 20);
+	size_t i, k;
+	for (i = 0; i < gxa->nPacks; ++i) {
+		uint8_t id[20];
+		GXAPackId(gxa->packs[i], id);
+		for (k = 0; k < 20; ++k) {
+			out[k] ^= id[k];
+		}
+	}
 }
 
 static uint32_t _posMs(const struct GXAChannel* c) {
@@ -211,14 +278,20 @@ uint16_t GXARead16(struct GXA* gxa, uint32_t offset) {
 	case REG_VERSION:
 		return GXA_VERSION;
 	case REG_STATUS:
-		return (gxa->pack ? 1 : 0) | (GXA_CHANNELS << 8);
+		return (gxa->nPacks ? 1 : 0) | (GXA_CHANNELS << 8);
 	case REG_GAMEVOL:
 		return gxa->gamevol;
 	case REG_DUCK:
 		return gxa->duck;
+	case REG_HAS:
+		return _holder(gxa, gxa->has) ? 1 : 0;
 	}
 	if (offset >= REG_PACKVER && offset < REG_PACKVER + PACKVER_LEN) {
-		const char* v = gxa->pack ? GXAPackVersion(gxa->pack) : "";
+		const struct GXAPack* pack = _holder(gxa, gxa->has);
+		if (!pack) {
+			pack = GXAGetPack(gxa);
+		}
+		const char* v = pack ? GXAPackVersion(pack) : "";
 		size_t i = offset - REG_PACKVER, n = strnlen(v, PACKVER_LEN);
 		return (i < n ? (uint8_t) v[i] : 0) | (i + 1 < n ? (uint8_t) v[i + 1] : 0) << 8;
 	}
@@ -257,6 +330,9 @@ void GXAWrite16(struct GXA* gxa, uint32_t offset, uint16_t value) {
 		return;
 	case REG_DUCK:
 		gxa->duck = _q8(value);
+		return;
+	case REG_HAS:
+		gxa->has = value;
 		return;
 	}
 	if (offset < REG_CHANNEL0 || offset >= REG_CHANNEL0 + 0x10 * GXA_CHANNELS) {
@@ -437,10 +513,8 @@ void GXASerialize(struct GXA* gxa, struct mStateExtdataItem* item) {
 	uint8_t* buf = calloc(1, GXA_STATE_SIZE);
 	uint8_t* p = buf;
 	*p++ = GXA_STATE_VERSION;
-	uint8_t id[20] = { 0 };
-	if (gxa->pack) {
-		GXAPackId(gxa->pack, id);
-	}
+	uint8_t id[20];
+	_packsId(gxa, id);
 	p = _put(p, id, 20);
 	p = _put(p, &gxa->handshake, 2);
 	p = _put(p, &gxa->gamevol, 2);
@@ -470,12 +544,10 @@ void GXADeserialize(struct GXA* gxa, const struct mStateExtdataItem* item) {
 		return;
 	}
 	const uint8_t* p = (const uint8_t*) item->data + 1;
-	uint8_t id[20], ours[20] = { 0 };
+	uint8_t id[20], ours[20];
 	p = _get(p, id, 20);
-	if (gxa->pack) {
-		GXAPackId(gxa->pack, ours);
-	}
-	bool samePack = gxa->pack && !memcmp(id, ours, 20);
+	_packsId(gxa, ours);
+	bool samePack = gxa->nPacks && !memcmp(id, ours, 20);
 	p = _get(p, &gxa->handshake, 2);
 	p = _get(p, &gxa->gamevol, 2);
 	p = _get(p, &gxa->duck, 2);

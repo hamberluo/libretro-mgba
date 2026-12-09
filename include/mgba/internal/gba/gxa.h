@@ -16,6 +16,7 @@ CXX_GUARD_START
 #define GXA_BASE 0xFFFA00
 #define GXA_SIZE 0x80
 #define GXA_CHANNELS 4
+#define GXA_PACKS 4   // a game's packs (GXA 1.2: voice, music, ...)
 
 struct VFile;
 struct GXAPack;
@@ -32,6 +33,8 @@ struct GXAPack* GXAPackOpen(struct VFile* vf);
 void GXAPackClose(struct GXAPack*);
 enum GXAMatch GXAPackMatch(const struct GXAPack*, const void* rom, size_t size);
 // False when the id is not listed or its file is not in the zip.
+// True when the two packs list a track id in common.
+bool GXAPackOverlaps(const struct GXAPack*, const struct GXAPack*);
 bool GXAPackTrack(const struct GXAPack*, uint16_t id, const void** data, size_t* size, int32_t* loop, float* gainDb);
 void GXAPackId(const struct GXAPack*, uint8_t out[20]);
 const char* GXAPackTitle(const struct GXAPack*);
@@ -41,9 +44,15 @@ struct GXA;
 
 struct GXA* GXACreate(void);
 void GXADestroy(struct GXA*);
-// Takes ownership; NULL unloads. Every channel stops and reads ended.
+// Takes ownership; NULL unloads. Replaces every pack. Every channel stops and reads ended.
 void GXASetPack(struct GXA*, struct GXAPack*);
+// Takes ownership on success; false (pack kept by the caller) when GXA_PACKS are loaded or a track id is
+// in a loaded pack. Every channel stops and reads ended.
+bool GXAAddPack(struct GXA*, struct GXAPack*);
+// The first pack loaded, NULL without one.
 struct GXAPack* GXAGetPack(const struct GXA*);
+size_t GXAPackCount(const struct GXA*);
+struct GXAPack* GXAGetPackAt(const struct GXA*, size_t);
 uint16_t GXARead16(struct GXA*, uint32_t offset);
 void GXAWrite16(struct GXA*, uint32_t offset, uint16_t value);
 // Q8 (256 = unity): GAMEVOL, times DUCK while any channel plays.

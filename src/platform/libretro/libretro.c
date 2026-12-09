@@ -30,6 +30,8 @@
 #include <mgba-util/memory.h>
 #include <mgba-util/vfs.h>
 
+#include <dirent.h>
+
 #include <stdatomic.h>
 
 #ifndef __LIBRETRO__
@@ -2205,6 +2207,30 @@ static void _gxaAttach(const char* path) {
 		vf->close(vf);
 		retro_gxa_load(pack);
 	}
+	// <base>.*.gxa: the game's other packs (music beside voice)
+	char dir[PATH_MAX];
+	strlcpy(dir, pack, sizeof(dir));
+	char* base = strrchr(dir, '/');
+	if (!base) {
+		return;
+	}
+	*base++ = '\0';
+	size_t stem = strlen(base) - 3;   // "<base>." of "<base>.gxa"
+	DIR* d = opendir(dir);
+	if (!d) {
+		return;
+	}
+	struct dirent* e;
+	while ((e = readdir(d))) {
+		const char* name = e->d_name;
+		size_t n = strlen(name);
+		if (n > stem + 3 && !strncmp(name, base, stem) && !strcmp(name + n - 4, ".gxa")) {
+			char other[PATH_MAX];
+			snprintf(other, sizeof(other), "%s/%s", dir, name);
+			retro_gxa_add(other);
+		}
+	}
+	closedir(d);
 }
 
 // The game's frames scaled by GXA's game gain, plus as many GXA frames: both run on the main core's clock.
@@ -3264,27 +3290,49 @@ RETRO_API bool retro_bgm_active(void) {
 }
 
 /* GXA: see libretro_gxa.h. */
-RETRO_API int retro_gxa_load(const char* path) {
+// Opens and matches a pack: its status, *out set on OK and HEADER_ONLY.
+static int _gxaOpen(const char* path, struct GXAPack** out) {
+	*out = NULL;
 	if (!core || !gxa) {
-		gxaStatus = RETRO_GXA_NOT_GBA;
-		return gxaStatus;
+		return RETRO_GXA_NOT_GBA;
 	}
-	GXASetPack(gxa, NULL);
 	struct GXAPack* pack = GXAPackOpen(path ? VFileOpen(path, O_RDONLY) : NULL);
 	if (!pack) {
-		gxaStatus = RETRO_GXA_BAD_PACK;
-		return gxaStatus;
+		return RETRO_GXA_BAD_PACK;
 	}
 	struct GBA* gba = core->board;
 	enum GXAMatch match = GXAPackMatch(pack, gba->memory.rom, gba->pristineRomSize);   // romSize counts the padding
 	if (match == GXA_MATCH_NONE) {
 		GXAPackClose(pack);
-		gxaStatus = RETRO_GXA_NO_MATCH;
-		return gxaStatus;
+		return RETRO_GXA_NO_MATCH;
 	}
-	GXASetPack(gxa, pack);
-	gxaStatus = match == GXA_MATCH_HEADER ? RETRO_GXA_HEADER_ONLY : RETRO_GXA_OK;
+	*out = pack;
+	return match == GXA_MATCH_HEADER ? RETRO_GXA_HEADER_ONLY : RETRO_GXA_OK;
+}
+
+RETRO_API int retro_gxa_load(const char* path) {
+	if (gxa) {
+		GXASetPack(gxa, NULL);
+	}
+	struct GXAPack* pack;
+	gxaStatus = _gxaOpen(path, &pack);
+	if (pack) {
+		GXASetPack(gxa, pack);
+	}
 	return gxaStatus;
+}
+
+RETRO_API int retro_gxa_add(const char* path) {
+	struct GXAPack* pack;
+	int status = _gxaOpen(path, &pack);
+	if (pack && !GXAAddPack(gxa, pack)) {
+		GXAPackClose(pack);
+		status = RETRO_GXA_OVERLAP;
+	}
+	if (status != RETRO_GXA_OVERLAP && pack && GXAPackCount(gxa) == 1) {
+		gxaStatus = status;   // the first pack's, as retro_gxa_load's
+	}
+	return status;
 }
 
 RETRO_API void retro_gxa_unload(void) {

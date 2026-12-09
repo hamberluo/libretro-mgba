@@ -308,6 +308,21 @@ bool GXAPackTrack(const struct GXAPack* pack, uint16_t id, const void** data, si
 	return true;
 }
 
+bool GXAPackOverlaps(const struct GXAPack* a, const struct GXAPack* b) {
+	size_t i = 0, j = 0;
+	while (i < a->nTracks && j < b->nTracks) {   // both sorted by id
+		if (a->tracks[i].id == b->tracks[j].id) {
+			return true;
+		}
+		if (a->tracks[i].id < b->tracks[j].id) {
+			++i;
+		} else {
+			++j;
+		}
+	}
+	return false;
+}
+
 void GXAPackId(const struct GXAPack* pack, uint8_t out[20]) {
 	memcpy(out, pack->id, 20);
 }

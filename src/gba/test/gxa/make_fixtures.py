@@ -50,6 +50,9 @@ def main():
     pack(OUT / 'sha1-odd.gxa', dict(manifest, match=[{'sha1': hashlib.sha1(odd_rom()).hexdigest()}]), files)
     pack(OUT / 'version.gxa', dict(manifest, match=[{'code': 'GXAT', 'title': 'GXA TEST', 'version': [2, 5]},
                                                    {'code': 'GXAV', 'title': 'GXA TEST', 'version': 3}]), files)
+    # GXA 1.2: a second pack of the same game (ids apart), and one sharing id 1 with the fixture
+    pack(OUT / 'music.gxa', dict(manifest, version='2', tracks={'20': {'file': 't1.ogg'}, '21': {'file': 't3.ogg'}}), files)
+    pack(OUT / 'overlap.gxa', dict(manifest, version='3', tracks={'1': {'file': 't3.ogg'}, '30': {'file': 't3.ogg'}}), files)
 
 
 def test_rom(code=b'GXAT'):

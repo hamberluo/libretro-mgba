@@ -202,18 +202,9 @@ static void gxa_libretro_reset(void) {
 	retro_unload_game();
 }
 
-static void gxa_libretro_autoload(void) {
-	char dir[] = "/tmp/gxa-libretro-XXXXXX";
-	CHECK(mkdtemp(dir));
-	char romPath[256], packPath[256];
-	snprintf(romPath, sizeof(romPath), "%s/x.gba", dir);
-	snprintf(packPath, sizeof(packPath), "%s/x.gxa", dir);
-	makeRom("GXAT");
-	FILE* f = fopen(romPath, "wb");
-	fwrite(rom, 1, sizeof(rom), f);
-	fclose(f);
-	FILE* in = fopen(fixture, "rb");
-	f = fopen(packPath, "wb");
+static void copyFile(const char* from, const char* to) {
+	FILE* in = fopen(from, "rb");
+	FILE* f = fopen(to, "wb");
 	char buf[4096];
 	size_t r;
 	while ((r = fread(buf, 1, sizeof(buf), in)) > 0) {
@@ -221,15 +212,41 @@ static void gxa_libretro_autoload(void) {
 	}
 	fclose(in);
 	fclose(f);
+}
+
+// x.gxa, then every x.*.gxa beside it (GXA 1.2); y.music.gxa is another game's name
+static void gxa_libretro_autoload(void) {
+	char dir[] = "/tmp/gxa-libretro-XXXXXX";
+	CHECK(mkdtemp(dir));
+	char romPath[256], packPath[256], musicPath[256], otherPath[256], music[1024];
+	snprintf(romPath, sizeof(romPath), "%s/x.gba", dir);
+	snprintf(packPath, sizeof(packPath), "%s/x.gxa", dir);
+	snprintf(musicPath, sizeof(musicPath), "%s/x.music.gxa", dir);
+	snprintf(otherPath, sizeof(otherPath), "%s/y.music.gxa", dir);
+	snprintf(music, sizeof(music), "%.*s/music.gxa", (int) (strrchr(fixture, '/') - fixture), fixture);
+	makeRom("GXAT");
+	FILE* f = fopen(romPath, "wb");
+	fwrite(rom, 1, sizeof(rom), f);
+	fclose(f);
+	copyFile(fixture, packPath);
+	copyFile(music, musicPath);
+	copyFile(music, otherPath);
 	struct retro_game_info info = { .path = romPath, .data = NULL, .size = 0 };
 	CHECK(retro_load_game(&info));
 	retro_run();
 	struct mCore* core = RetroCoreForTesting();
 	CHECK(core->busRead16(core, REG(8)) == 0x0401);
 	CHECK(retro_gxa_status() == RETRO_GXA_HEADER_ONLY);
+	core->busWrite16(core, REG(0xE), 20);
+	CHECK(core->busRead16(core, REG(0xE)) == 1);
+	core->busWrite16(core, REG(0xE), 1);
+	CHECK(core->busRead16(core, REG(0xE)) == 1);
+	CHECK(retro_gxa_add(musicPath) == RETRO_GXA_OVERLAP);   // loaded already: its ids are there
 	retro_unload_game();
 	unlink(romPath);
 	unlink(packPath);
+	unlink(musicPath);
+	unlink(otherPath);
 	rmdir(dir);
 }
 

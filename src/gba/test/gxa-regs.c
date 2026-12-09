@@ -73,7 +73,7 @@ static void gxa_regs_handshake(void) {
 	CHECK(core->busRead16(core, REG(2)) == 0x3141);
 	core->busWrite16(core, REG(4), 0x1234);
 	CHECK(core->busRead16(core, REG(4)) == (0x1234 ^ 0x5847));
-	CHECK(core->busRead16(core, REG(6)) == 0x0101);
+	CHECK(core->busRead16(core, REG(6)) == 0x0102);
 	CHECK(core->busRead16(core, REG(8)) == 0x0401);
 	CHECK(core->busRead32(core, REG(0)) == 0x31415847);
 	unload(core);
@@ -87,6 +87,40 @@ static void gxa_regs_packver(void) {
 	unload(core);
 	core = load(true, false);
 	CHECK(core->busRead16(core, REG(0x50)) == 0);
+	unload(core);
+}
+
+static struct GXAPack* fixtureNamed(const char* name) {
+	char path[1024];
+	const char* slash = strrchr(__FILE__, '/');
+	snprintf(path, sizeof(path), "%.*s/gxa/%s", (int) (slash - __FILE__), __FILE__, name);
+	return GXAPackOpen(VFileOpen(path, O_RDONLY));
+}
+
+// GXA 1.2: packs whose ids are apart load side by side; HAS names a track's pack, PACKVER follows it
+static void gxa_regs_packs(void) {
+	struct mCore* core = load(true, true);
+	struct GXA* g = ((struct GBA*) core->board)->gxa;
+	struct GXAPack* music = fixtureNamed("music.gxa");
+	struct GXAPack* overlap = fixtureNamed("overlap.gxa");
+	CHECK(music && overlap);
+	CHECK(GXAAddPack(g, music));
+	CHECK(!GXAAddPack(g, overlap));   // id 1 is the fixture's
+	GXAPackClose(overlap);
+	CHECK(GXAPackCount(g) == 2);
+	CHECK(core->busRead16(core, REG(8)) == 0x0401);
+	core->busWrite16(core, REG(0xE), 20);
+	CHECK(core->busRead16(core, REG(0xE)) == 1);
+	CHECK(core->busRead16(core, REG(0x50)) == '2');
+	core->busWrite16(core, REG(0xE), 1);
+	CHECK(core->busRead16(core, REG(0xE)) == 1);
+	CHECK(core->busRead16(core, REG(0x50)) == '1');
+	core->busWrite16(core, REG(0xE), 9);
+	CHECK(core->busRead16(core, REG(0xE)) == 0);
+	CHECK(core->busRead16(core, REG(0x50)) == '1');   // no pack holds 9: the first pack's
+	core->busWrite16(core, CH(1, TRACK), 21);
+	core->busWrite16(core, CH(1, CTRL), 1);
+	CHECK(core->busRead16(core, CH(1, STATE)) == S_PLAYING);
 	unload(core);
 }
 
@@ -168,6 +202,7 @@ int main(void) {
 	gxa_regs_absent();
 	gxa_regs_handshake();
 	gxa_regs_packver();
+	gxa_regs_packs();
 	gxa_regs_play();
 	gxa_regs_missing();
 	gxa_regs_no_pack();

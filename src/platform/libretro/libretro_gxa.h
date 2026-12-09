@@ -9,7 +9,7 @@
 // GXA external audio (the gba-gxa repository's SPEC.md): a GBA ROM plays tracks from a .gxa pack.
 // Frontends resolve these with dlsym; other cores lack them. Without a call to
 // retro_gxa_load, retro_load_game loads <rom path without extension>.gxa when
-// it exists.
+// it exists, then every <rom path without extension>.*.gxa (GXA 1.2: one pack per kind of audio).
 //
 // Only the main core has GXA. Aux cores (link partners, realtime BGM's
 // shadows, which run only injected calls into the game's sound driver) fail
@@ -32,11 +32,14 @@ enum retro_gxa_status {
 	RETRO_GXA_NO_MATCH = 3,
 	RETRO_GXA_BAD_PACK = 4,
 	RETRO_GXA_NOT_GBA = 5,
+	RETRO_GXA_OVERLAP = 6,     // retro_gxa_add: a track id is in a pack already loaded, or 4 packs are
 };
 
 // Emulation thread, after retro_load_game. Replaces any pack loaded before;
 // on NO_MATCH, BAD_PACK and NOT_GBA no pack stays attached.
 RETRO_API int retro_gxa_load(const char* path);
+// Emulation thread: loads one more pack beside those loaded (GXA 1.2); a refused one is not attached.
+RETRO_API int retro_gxa_add(const char* path);
 RETRO_API void retro_gxa_unload(void);
 // Not audible (muted fast-forward): channels still advance and end, nothing is decoded.
 RETRO_API void retro_gxa_set_audible(bool audible);
@@ -44,6 +47,7 @@ RETRO_API void retro_gxa_set_audible(bool audible);
 RETRO_API void retro_gxa_set_volume(float volume);
 // The last load's status. Safe from any thread.
 RETRO_API int retro_gxa_status(void);
+// The first pack's title and version.
 RETRO_API bool retro_gxa_pack_info(char* title, size_t titleSize, char* version, size_t versionSize);
 
 #ifdef __cplusplus
