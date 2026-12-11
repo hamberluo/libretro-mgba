@@ -47,12 +47,14 @@ DEFINES=(
 # locale_t typedef and clashes with the SDK's. The SDK also deprecates
 # sprintf, which upstream still uses.
 HOST_FLAGS=()
+LIBS=()
 if [ "$(uname -s)" = "Darwin" ]; then
 	DEFINES+=(-DHAVE_LOCALE -DHAVE_XLOCALE -DHAVE_STRTOF_L)
 	HOST_FLAGS+=(-Wno-deprecated-declarations)
 elif [ "$(uname -s)" = "Linux" ]; then
 	# glibc has locale_t; Makefile.libretro's unix build uses the same two
 	DEFINES+=(-D_GNU_SOURCE -DHAVE_LOCALE)
+	LIBS+=(-lm)   # macOS links libm with libSystem
 fi
 
 INCLUDES=(-I"$ROOT_DIR/include" -I"$ROOT_DIR/src" -I"$ROOT_DIR")
@@ -133,7 +135,8 @@ for entry in "${TESTS[@]}"; do
 		"${HOST_FLAGS[@]}" "${DEFINES[@]}" "${INCLUDES[@]}" \
 		-o "$BUILD_DIR/$name" \
 		"$ROOT_DIR/$test_src" \
-		$( [ -n "$core_src" ] && cd "$ROOT_DIR" && ls $core_src | sed "s|^|$ROOT_DIR/|")
+		$( [ -n "$core_src" ] && cd "$ROOT_DIR" && ls $core_src | sed "s|^|$ROOT_DIR/|") \
+		${LIBS[@]+"${LIBS[@]}"}
 
 	ran=$((ran + 1))
 	if "$BUILD_DIR/$name"; then
