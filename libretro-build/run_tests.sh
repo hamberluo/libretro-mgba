@@ -50,6 +50,9 @@ HOST_FLAGS=()
 if [ "$(uname -s)" = "Darwin" ]; then
 	DEFINES+=(-DHAVE_LOCALE -DHAVE_XLOCALE -DHAVE_STRTOF_L)
 	HOST_FLAGS+=(-Wno-deprecated-declarations)
+elif [ "$(uname -s)" = "Linux" ]; then
+	# glibc has locale_t; Makefile.libretro's unix build uses the same two
+	DEFINES+=(-D_GNU_SOURCE -DHAVE_LOCALE)
 fi
 
 INCLUDES=(-I"$ROOT_DIR/include" -I"$ROOT_DIR/src" -I"$ROOT_DIR")
