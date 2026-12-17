@@ -517,6 +517,10 @@ size_t GXAReadLane(struct GXA* gxa, int16_t* stereo, size_t maxFrames) {
 	return _read(&gxa->laneRing, stereo, maxFrames);
 }
 
+size_t GXALaneAvailable(const struct GXA* gxa) {
+	return gxa->laneRing.count;
+}
+
 void GXASetLane(struct GXA* gxa, bool lane) {
 	gxa->lane = lane;
 	gxa->laneRing.read = gxa->laneRing.count = 0;

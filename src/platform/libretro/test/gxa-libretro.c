@@ -239,6 +239,49 @@ static void gxa_libretro_music_lane(void) {
 	retro_unload_game();
 }
 
+// A game with its own streamed player (realtime-bgm-stream.c) and a MUSIC channel: both lanes play, and each hands
+// over a few frames more or less per read. Padding the shorter with silence put a zero into the music every read.
+static void gxa_libretro_music_lane_with_stream(void) {
+	makeRom("GXAT");
+	static const uint8_t player[24] = { 'R', 'T', 'B', 'G', 'M', 'S', '0', '1', 0x00, 0x00, 0x03, 0x02, 0x01, 0x03,
+	                                    0x00, 0x08, 0x01, 0x03, 0x00, 0x08, 0x00, 0x03, 0x00, 0x30 };
+	memcpy(&rom[0x200], player, sizeof(player));   // log 0x02030000, apply = frame = 0x08000300 (Thumb)
+	memcpy(&rom[0x300], "\x70\x47", 2);           // bx lr
+	struct retro_game_info info = { .path = NULL, .data = rom, .size = sizeof(rom) };
+	CHECK(retro_load_game(&info));
+	retro_run();
+	CHECK(retro_gxa_load(fixture) == RETRO_GXA_HEADER_ONLY);
+	struct mCore* core = RetroCoreForTesting();
+	core->busWrite32(core, 0x02030000, 0x52544247);   // the player is up
+	core->busWrite16(core, REG(0x60), 1 << 3);
+	core->busWrite16(core, REG(0x40), 2);   // channel 3: track 2, 880 Hz, looped
+	core->busWrite16(core, REG(0x42), 2);
+	retro_bgm_set_speed(4, true);
+	static int16_t lane[0x10000 * 2];
+	size_t n = 0, got, k;
+	int i;
+	for (i = 0; i < 60; ++i) {   // as GoGBA's Android loop: 4 game frames, one 1x frame, read until empty
+		int f;
+		for (f = 0; f < 4; ++f) {
+			retro_run();
+		}
+		retro_bgm_run(1);
+		while (n < 0x10000 && (got = retro_bgm_read(&lane[n * 2], 0x10000 - n)) > 0) {
+			n += got;
+		}
+	}
+	CHECK(retro_bgm_status() == RETRO_BGM_OK);
+	NEAR(n, outRate(), outRate() / 50);
+	double worst = 0;
+	for (k = n / 10; k + 2 < n; ++k) {   // a smooth tone: a padded zero is a jump of its whole amplitude
+		double d2 = fabs(lane[(k + 2) * 2] - 2.0 * lane[(k + 1) * 2] + lane[k * 2]);
+		worst = d2 > worst ? d2 : worst;
+	}
+	CHECK(worst < FULL * 0.1);
+	retro_bgm_set_speed(1, true);
+	retro_unload_game();
+}
+
 static void copyFile(const char* from, const char* to) {
 	FILE* in = fopen(from, "rb");
 	FILE* f = fopen(to, "wb");
@@ -329,6 +372,7 @@ int main(void) {
 	gxa_libretro_duck();
 	gxa_libretro_reset();
 	gxa_libretro_music_lane();
+	gxa_libretro_music_lane_with_stream();
 	gxa_libretro_autoload();
 	gxa_libretro_link();
 	gxa_libretro_sha1_unpadded();

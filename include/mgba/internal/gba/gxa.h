@@ -67,6 +67,7 @@ void GXASetLane(struct GXA*, bool lane);
 bool GXALaneActive(const struct GXA*);   // the lane is on and MUSIC names a channel
 void GXAProduceLane(struct GXA*, unsigned frames, unsigned rate);
 size_t GXAReadLane(struct GXA*, int16_t* stereo, size_t maxFrames);
+size_t GXALaneAvailable(const struct GXA*);
 size_t GXAAvailable(const struct GXA*);
 // Drops the oldest rendered frames so that at most keep remain.
 void GXASkip(struct GXA*, size_t keep);

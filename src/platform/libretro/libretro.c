@@ -3285,6 +3285,12 @@ RETRO_API void retro_bgm_run(unsigned frames) {
 }
 
 RETRO_API size_t retro_bgm_read(int16_t* out, size_t max_frames) {
+	// Both lanes hand over a few frames more or less per call, a silent one too: mix only the frames both
+	// have, the rest waits (padding the shorter with zeros crackled: Langrisser II's FM with its music pack)
+	bool stream = realtimeBgm && RealtimeBgmActive(realtimeBgm);
+	if (stream && gxa && GXALaneActive(gxa) && GXALaneAvailable(gxa) < max_frames) {
+		max_frames = GXALaneAvailable(gxa);
+	}
 	size_t n = realtimeBgm ? RealtimeBgmRead(realtimeBgm, out, max_frames) : 0;
 	if (!gxa) {
 		return n;
@@ -3302,7 +3308,8 @@ RETRO_API size_t retro_bgm_read(int16_t* out, size_t max_frames) {
 	int16_t x[1024 * 2];
 	int32_t vol = (int32_t) (gxaVolume * 256);
 	size_t done = 0, got;
-	while (done < max_frames && (got = GXAReadLane(gxa, x, max_frames - done < 1024 ? max_frames - done : 1024)) > 0) {
+	size_t want = stream ? n : max_frames;
+	while (done < want && (got = GXAReadLane(gxa, x, want - done < 1024 ? want - done : 1024)) > 0) {
 		for (i = 0; i < got * 2; ++i) {
 			int32_t v = (done * 2 + i < n * 2 ? out[done * 2 + i] : 0) + x[i] * vol / 256;
 			out[done * 2 + i] = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
