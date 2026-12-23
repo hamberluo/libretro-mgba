@@ -447,7 +447,12 @@ void GBASwi16(struct ARMCore* cpu, int immediate) {
 		return;
 	}
 
-	if (gba->memory.fullBios) {
+	// Pokémon hacks often ship LZ77 data whose last block runs past the
+	// declared size; the real BIOS writes the excess and corrupts the heap.
+	// vbaBugCompat (set for them) truncates, which only the HLE path can do.
+	bool truncateLz77 = gba->vbaBugCompat &&
+	    (immediate == GBA_SWI_LZ77_UNCOMP_WRAM || immediate == GBA_SWI_LZ77_UNCOMP_VRAM);
+	if (gba->memory.fullBios && !truncateLz77) {
 		ARMRaiseSWI(cpu);
 		return;
 	}
@@ -649,7 +654,8 @@ void GBASwi16(struct ARMCore* cpu, int immediate) {
 		mLOG(GBA_BIOS, STUB, "Stub software interrupt: %02X", immediate);
 	}
 	if (useStall) {
-		if (gba->biosStall >= 18) {
+		// The stall loop lives in the HLE BIOS; a real one would rerun the SWI
+		if (gba->biosStall >= 18 && !gba->memory.fullBios) {
 			gba->biosStall -= 18;
 			gba->cpu->cycles += gba->biosStall & 3;
 			gba->biosStall &= ~3;

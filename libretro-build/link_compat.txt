@@ -123,3 +123,5 @@ f4756a4339364901 3b52706bfa2141f6
 3b0287b86b813323 3b52706bfa2141f6
 # realtime BGM read aligns the stream and GXA music lanes (libretro.c retro_bgm_read, gxa.c accessor only, no link path). link-compat passes.
 6cc904cd98d7cbc4 3b52706bfa2141f6
+# LZ77 truncates under a full BIOS with vbaBugCompat (src/gba/bios.c SWI 0x11/0x12 only, no link path). link-compat passes.
+a5b261b767ae18dd 3b52706bfa2141f6
