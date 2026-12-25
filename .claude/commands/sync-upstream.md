@@ -45,6 +45,7 @@ For every commit, decide one of: **already here**, **merge**, **skip (does not a
 - `src/gba/cheats/codebreaker.c` fill lists: the address steps by 2 per entry. Upstream `c20f0b5d4` computes it once, so every entry lands on base+2.
 - `src/gba/dma.c` `GBADMADeserialize`: a custom-timing DMA1/2 goes through `GBADMAForceFifo`, restoring the forced control as well as the offsets (upstream `6a2c66e6a` restores only the offsets).
 - `src/util/hash.c` `getblock32`: the top byte is cast to `uint32_t` before `<< 24`.
+- `src/gba/cart/unlicensed.c`: `unlCartFlags` is stored and loaded with `STORE_16`/`LOAD_16`. Upstream's 32-bit store zeroes the low half of the following `sioNextEvent`.
 
 ### Standing decisions — do not re-litigate without a new reason
 
