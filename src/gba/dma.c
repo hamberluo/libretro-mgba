@@ -264,9 +264,7 @@ void GBADMAForceFifo(struct GBADMA* info) {
 	info->reg = GBADMARegisterSetDestControl(info->reg, GBA_DMA_FIXED);
 	info->reg = GBADMARegisterSetWidth(info->reg, 1);
 	info->destOffset = 0;
-	// The width was just forced to 32-bit, but sourceOffset was cached at CNT_HI
-	// write time from the width the game programmed. Rescale it, keeping the
-	// direction the source control selected.
+	// sourceOffset was cached from the width the game wrote; keep only its direction
 	if (info->sourceOffset > 0) {
 		info->sourceOffset = 4;
 	} else if (info->sourceOffset < 0) {
