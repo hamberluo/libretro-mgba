@@ -42,6 +42,9 @@ For every commit, decide one of: **already here**, **merge**, **skip (does not a
 - `libretro-build/Makefile.common`: `-fwrapv` in `RETRODEFS`. Lockstep link hangs without it.
 - `src/util/patch-ups.c`: the BPS `TargetCopy` check uses `outSize`. `SourceRead` using `inSize` is correct.
 - `src/platform/libretro/`: all link mode (`link.{c,h}`, `libretro_link.h`, `retro_link_*`), GB RTC persisted through SAVE_RAM, on-demand MBC6 allocation, and camera reallocation with pitch.
+- `src/gba/cheats/codebreaker.c` fill lists: the address steps by 2 per entry. Upstream `c20f0b5d4` computes it once, so every entry lands on base+2.
+- `src/gba/dma.c` `GBADMADeserialize`: a custom-timing DMA1/2 goes through `GBADMAForceFifo`, restoring the forced control as well as the offsets (upstream `6a2c66e6a` restores only the offsets).
+- `src/util/hash.c` `getblock32`: the top byte is cast to `uint32_t` before `<< 24`.
 
 ### Standing decisions — do not re-litigate without a new reason
 
@@ -49,6 +52,8 @@ For every commit, decide one of: **already here**, **merge**, **skip (does not a
 - PNG fixes: skipped while `USE_PNG` is off.
 - Cosine interpolator fixes (`2d3758f92`, `c8ed0ba58`): skipped; libretro only uses SINC, and upstream's weights are still reversed (weight 0 returns `right`).
 - Bundled zlib updates: skipped; zlib is only an include path under `STATIC_LINKING`.
+- `3dedfcd51` (audio buffer drops old data when full): skipped. The resampler uses a zero-length write as backpressure, the fork has its own audio lanes, and libretro drains every frame.
+- Cheat *file* parsing (`mCheatParseFile`, EZF CHT, `rtrim`) and the UTF/GBK/latin1 converters have no caller in libretro: their fixes are skipped (`4f34686a4`, `b702cc1d5`, `f1222f4ea`, `c1d354194`, `62bcd7d7d`, `7ba1576c0`).
 - Leftover rewind declarations (`include/mgba/core/rewind.h`, `config.h` `rewind*`) stay. Rewind in libretro is the frontend's job, done through `retro_serialize`.
 
 ## 4. Report

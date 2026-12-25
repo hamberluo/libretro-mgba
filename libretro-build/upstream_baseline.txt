@@ -3,5 +3,5 @@
 #
 #   <name>  <upstream commit>  <date reviewed>
 
-mgba      662dada8b  2026-11-09
-libretro  7a12d6d4b  2026-11-09
+mgba      36c6a12d3  2026-12-25
+libretro  0756cfb07  2026-12-25
