@@ -28,7 +28,7 @@ For every commit, decide one of: **already here**, **merge**, **skip (does not a
 - **Already here?** Compare the hunk with the current file (`grep` the changed lines). This fork often has the fix already, sometimes a stronger one.
 - **Is the file built?** Only files in `SOURCES_C` in `libretro-build/Makefile.common` ship. Ignore stray `.o` files — they are old iOS/Android outputs. Code under `#ifndef DISABLE_THREADING`, `USE_PNG`, `ENABLE_SCRIPTING`, or `USE_DEBUGGERS` never builds here.
 - **Is it reached?** Trace callers (use CodeGraph). An example: libretro runs with `sync == NULL`, so `mCoreSync*` returns immediately, but `src/util/interpolator.c` (sinc) is live through `mAudioResampler`.
-- **Audit the upstream hunk itself.** Past upstream bugs include: an unreset `bankStart` in `543a19758`, the wrong-size bounds check in `405021552` (`inSize` vs `outSize`), and the sinc rewrite `c65e8a3d4` (offset divided by π, `sampleStep` ignored, no normalisation — rejected). Fix bugs like these while merging, or reject the commit.
+- **Audit the upstream hunk itself.** Past upstream bugs include: an unreset `bankStart` in `543a19758`, the wrong-size bounds check in `405021552` (`inSize` vs `outSize`), and the sinc rewrite `c65e8a3d4` (`sampleStep` ignored, no normalisation — rejected; its offset divided by π was fixed in `9fcaa882f`, the other two remain in 0.11.0). Fix bugs like these while merging, or reject the commit.
 - The fork's layout differs from upstream: GB MBCs are split into `src/gb/mbc/`. Port hunks by hand.
 
 ### Fixes this fork has and upstream does not — never revert these
