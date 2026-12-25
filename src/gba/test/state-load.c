@@ -50,6 +50,14 @@ int main(void) {
 	CHECK(dma->sourceOffset == saved.sourceOffset, "DMA1 sourceOffset %d after load, %d before", dma->sourceOffset, saved.sourceOffset);
 	CHECK(dma->destOffset == saved.destOffset, "DMA1 destOffset %d after load, %d before", dma->destOffset, saved.destOffset);
 
+	// A bootleg cart's flags (2 bytes) sit right before the SIO event.
+	gba->memory.unl.type = GBA_UNL_CART_VFAME;
+	mTimingSchedule(&gba->timing, &gba->sio.completeEvent, 0x1234);
+	GBASerialize(gba, state);
+	gba->memory.unl.type = GBA_UNL_CART_NONE;
+	uint32_t sioWhen = state->hw.sioNextEvent;
+	CHECK(sioWhen == 0x1234, "sioNextEvent %X saved, 0x1234 scheduled", sioWhen);
+
 	free(state);
 	mCoreConfigDeinit(&core->config);
 	core->deinit(core);
