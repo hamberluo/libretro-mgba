@@ -62,6 +62,7 @@ void GBADMAReset(struct GBA* gba);
 uint32_t GBADMAWriteSAD(struct GBA* gba, int dma, uint32_t address);
 uint32_t GBADMAWriteDAD(struct GBA* gba, int dma, uint32_t address);
 uint16_t GBADMAWriteCNT_HI(struct GBA* gba, int dma, uint16_t control);
+void GBADMAForceFifo(struct GBADMA* info);
 
 struct GBADMA;
 void GBADMARunHblank(struct GBA* gba, int32_t cycles);

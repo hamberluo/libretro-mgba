@@ -260,6 +260,20 @@ void GBADMAUpdate(struct GBA* gba) {
 	}
 }
 
+void GBADMAForceFifo(struct GBADMA* info) {
+	info->reg = GBADMARegisterSetDestControl(info->reg, GBA_DMA_FIXED);
+	info->reg = GBADMARegisterSetWidth(info->reg, 1);
+	info->destOffset = 0;
+	// The width was just forced to 32-bit, but sourceOffset was cached at CNT_HI
+	// write time from the width the game programmed. Rescale it, keeping the
+	// direction the source control selected.
+	if (info->sourceOffset > 0) {
+		info->sourceOffset = 4;
+	} else if (info->sourceOffset < 0) {
+		info->sourceOffset = -4;
+	}
+}
+
 void GBADMAService(struct GBA* gba, int number, struct GBADMA* info) {
 	struct GBAMemory* memory = &gba->memory;
 	struct ARMCore* cpu = gba->cpu;
@@ -431,6 +445,10 @@ void GBADMADeserialize(struct GBA* gba, const struct GBASerializedState* state) 
 			gba->memory.dma[i].sourceOffset = DMA_OFFSET[GBADMARegisterGetSrcControl(gba->memory.dma[i].reg)] * width;
 		}
 		gba->memory.dma[i].destOffset = DMA_OFFSET[GBADMARegisterGetDestControl(gba->memory.dma[i].reg)] * width;
+		// The IO copy holds the control the game wrote, not what the FIFO forced
+		if ((i == 1 || i == 2) && GBADMARegisterGetTiming(gba->memory.dma[i].reg) == GBA_DMA_TIMING_CUSTOM) {
+			GBADMAForceFifo(&gba->memory.dma[i]);
+		}
 	}
 	LOAD_32(gba->memory.dma[0].latch, 0, &state->dmaTransferRegister);
 	if (version >= GBASavestateMagic + 0xA) {

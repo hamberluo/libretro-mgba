@@ -104,17 +104,7 @@ void GBAAudioResizeBuffer(struct GBAAudio* audio, size_t samples) {
 }
 
 void GBAAudioScheduleFifoDma(struct GBAAudio* audio, int number, struct GBADMA* info) {
-	info->reg = GBADMARegisterSetDestControl(info->reg, GBA_DMA_FIXED);
-	info->reg = GBADMARegisterSetWidth(info->reg, 1);
-	info->destOffset = 0;
-	// The width was just forced to 32-bit, but sourceOffset was cached at CNT_HI
-	// write time from the width the game programmed. Rescale it, keeping the
-	// direction the source control selected.
-	if (info->sourceOffset > 0) {
-		info->sourceOffset = 4;
-	} else if (info->sourceOffset < 0) {
-		info->sourceOffset = -4;
-	}
+	GBADMAForceFifo(info);
 	switch (info->dest) {
 	case GBA_BASE_IO | GBA_REG_FIFO_A_LO:
 		audio->chA.dmaSource = number;
