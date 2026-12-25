@@ -55,6 +55,7 @@ FS_Archive sdmcArchive;
 #include "realtime-bgm.h"
 #include "realtime-bgm-engine.h"
 #include "realtime-bgm-gb.h"
+#include "realtime-bgm-gba.h"
 #include "rewind.h"
 #include "link.h"
 
@@ -110,7 +111,7 @@ static void _setupMaps(struct mCore* core);
 static size_t _GBSaveRTCSuffixSize(struct mCore* core);
 
 static struct mCore* core;
-// Music at 1x during fast-forward (realtime-bgm.h): GBA games with m4a, Pokémon GB.
+// Music at 1x during fast-forward (realtime-bgm.h): GBA games with a driver we know, Pokémon GB.
 static struct RealtimeBgm* realtimeBgm;
 // GB main audio for one frame, which the realtime BGM may replace at its end.
 static struct mAudioBuffer gbFrameAudio;
@@ -1487,23 +1488,10 @@ static void _realtimeBgmLoad(void) {
 #ifdef M_CORE_GBA
 	if (core->platform(core) == mPLATFORM_GBA) {
 		struct GBA* gba = core->board;
-		struct RealtimeBgmM4a m4a;
-		struct RealtimeBgmStream stream;
-		status = RealtimeBgmLocate((const uint8_t*) gba->memory.rom, gba->memory.romSize, &m4a);
-		if (status != RETRO_BGM_OK && RealtimeBgmStreamLocate((const uint8_t*) gba->memory.rom, gba->memory.romSize, &stream)) {
-			struct RealtimeBgmEngine engine;
-			status = RETRO_BGM_OK;
-			if (RealtimeBgmStreamEngine(core, &stream, &engine)) {
-				realtimeBgm = RealtimeBgmCreate(core, gba->memory.rom, gba->memory.romSize, &engine, targetSampleRate);
-			}
-			if (!realtimeBgm) {
-				status = RETRO_BGM_NOT_M4A;
-			}
-		} else if (status == RETRO_BGM_OK) {
-			struct RealtimeBgmEngine engine;
-			if (RealtimeBgmM4aEngine(core, gba->memory.rom, gba->memory.romSize, &m4a, &engine)) {
-				realtimeBgm = RealtimeBgmCreate(core, gba->memory.rom, gba->memory.romSize, &engine, targetSampleRate);
-			}
+		struct RealtimeBgmEngine engine;
+		status = RealtimeBgmGbaEngine(core, (const uint8_t*) gba->memory.rom, gba->memory.romSize, &engine);
+		if (status == RETRO_BGM_OK) {
+			realtimeBgm = RealtimeBgmCreate(core, gba->memory.rom, gba->memory.romSize, &engine, targetSampleRate);
 			if (!realtimeBgm) {
 				status = RETRO_BGM_NOT_M4A;
 			}

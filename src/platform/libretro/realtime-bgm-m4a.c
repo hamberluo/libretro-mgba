@@ -3,23 +3,15 @@
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
-#include "realtime-bgm.h"
-#include "realtime-bgm-engine.h"
+#include "realtime-bgm-gba.h"
 
 #include <mgba/core/core.h>
-#include <mgba/internal/arm/isa-inlines.h>
-#include <mgba/internal/gba/gba.h>
-#include <mgba/internal/gba/io.h>
-#include <mgba-util/audio-buffer.h>
 
 #include <stdlib.h>
 
 #define SOUND_INFO_PTR 0x03007FF0u
 #define M4A_ID 0x68736D53u
 #define ROM_BASE 0x08000000u
-// Return address for injected calls: the ROM entry, never reached by m4a code.
-#define SENTINEL 0x08000001u
-#define CALL_BUDGET 2000000
 #define MAX_PLAYERS 64
 #define MUSIC_CACHE 1024
 
@@ -64,21 +56,10 @@ struct M4a {
 	uint32_t mainClock[2][MAX_PLAYERS]; // per player, as of the last sync
 };
 
-static struct GBA* gbaOf(const struct RealtimeBgmShadow* s) {
-	return s->core->board;
-}
-
-static uint32_t bus32(struct GBA* gba, uint32_t a) {
-	return gba->cpu->memory.load32(gba->cpu, a, NULL);
-}
-
-static uint16_t bus16(struct GBA* gba, uint32_t a) {
-	return gba->cpu->memory.load16(gba->cpu, a, NULL);
-}
-
-static uint8_t bus8(struct GBA* gba, uint32_t a) {
-	return gba->cpu->memory.load8(gba->cpu, a, NULL);
-}
+#define gbaOf RealtimeBgmGba
+#define bus32 RealtimeBgmBus32
+#define bus16 RealtimeBgmBus16
+#define bus8 RealtimeBgmBus8
 
 static bool isPlaying(uint32_t status) {
 	return (status & MP_STATUS_TRACKS) && !(status & MP_STATUS_PAUSE);
@@ -147,36 +128,8 @@ static uint32_t startClock(struct GBA* g, uint32_t info) {
 	return bus32(g, info + MP_STATUS) & MP_STATUS_TRACKS ? bus32(g, info + MP_CLOCK) : UINT32_MAX;
 }
 
-// False if the call ran past the budget.
 static bool shadowCall(struct M4a* m, struct RealtimeBgmShadow* s, uint32_t fn, uint32_t r0, uint32_t r1) {
-	struct ARMCore* cpu = gbaOf(s)->cpu;
-	cpu->halted = 0;
-	cpu->cpsr.i = 1;
-	ARMSetPrivilegeMode(cpu, MODE_SYSTEM);
-	cpu->gprs[0] = r0;
-	cpu->gprs[1] = r1;
-	cpu->gprs[ARM_SP] = m->sp[s->sfx];
-	cpu->gprs[ARM_LR] = SENTINEL;
-	cpu->cpsr.t = 1;
-	_ARMSetMode(cpu, MODE_THUMB);
-	cpu->gprs[ARM_PC] = fn & ~1u;
-	ThumbWritePC(cpu);
-	for (long budget = CALL_BUDGET; budget > 0; --budget) {
-		uint32_t pc = cpu->gprs[ARM_PC];
-		if (pc >= (SENTINEL & ~1u) && pc <= (SENTINEL & ~1u) + 8) { // pc runs ahead by the prefetch
-			GBAHalt(gbaOf(s));
-			return true;
-		}
-		ARMRun(cpu);
-	}
-	GBAHalt(gbaOf(s));
-	return false;
-}
-
-static void copyBytes(struct RealtimeBgmShadow* s, struct GBA* main, uint32_t a, uint32_t n) {
-	for (uint32_t i = 0; i < n; ++i) {
-		gbaOf(s)->cpu->memory.store8(gbaOf(s)->cpu, a + i, bus8(main, a + i), NULL);
-	}
+	return RealtimeBgmGbaCall(s, m->sp[s->sfx], fn, r0, r1);
 }
 
 // Cries are built in RAM (species pitch, length); the clone's copy is stale.
@@ -188,16 +141,16 @@ static void copyRamSong(struct RealtimeBgmShadow* s, struct GBA* main, uint32_t 
 	if (n > 16) {
 		n = 16;
 	}
-	copyBytes(s, main, header, 8 + 4 * n);
+	RealtimeBgmGbaCopy(gbaOf(s), main, header, 8 + 4 * n);
 	for (unsigned t = 0; t < n; ++t) {
 		uint32_t track = bus32(main, header + 8 + 4 * t);
 		if (inRam(track)) {
-			copyBytes(s, main, track, 0x100);
+			RealtimeBgmGbaCopy(gbaOf(s), main, track, 0x100);
 		}
 	}
 	uint32_t tone = bus32(main, header + 4);
 	if (inRam(tone)) {
-		copyBytes(s, main, tone, 12);
+		RealtimeBgmGbaCopy(gbaOf(s), main, tone, 12);
 	}
 }
 
@@ -355,18 +308,9 @@ static bool ready(void* state, enum retro_bgm_status* fail) {
 	return true;
 }
 
-// Parked: only our calls may wake it.
 static void cloned(void* state, struct RealtimeBgmShadow* s) {
 	struct M4a* m = state;
-	struct GBA* g = gbaOf(s);
-	struct ARMCore* cpu = g->cpu;
-	// Free below SP by the ABI, and game code never runs here again.
-	ARMSetPrivilegeMode(cpu, MODE_SYSTEM);
-	m->sp[s->sfx] = cpu->gprs[ARM_SP];
-	g->memory.io[GBA_REG(IE)] = 0;
-	g->memory.io[GBA_REG(IME)] = 0;
-	GBAHalt(g);
-	g->audio.masterVolume = m->mainGba->audio.masterVolume;
+	m->sp[s->sfx] = RealtimeBgmGbaPark(s, m->mainGba);
 	for (int p = 0; p < m->playerCount; ++p) {
 		m->mainClock[s->sfx][p] = startClock(m->mainGba, m->players[p]);
 	}

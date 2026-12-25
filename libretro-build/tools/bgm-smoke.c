@@ -7,6 +7,7 @@
 //   find                  locate the driver, print the status and entries
 //   exact  warm frames    main at 1x with the shadows active, PSG off: music lane vs main
 //   split  warm frames    main at 1x: music lane + effects lane vs main, 0.5 s windows
+//   regs   warm frames    main at 1x: frames whose PSG registers and sample timers match (hold effects off: PRESS_UNTIL)
 //   ff     warm frames N  main at Nx for `frames` 1x frames; status must stay ok
 //   merc   warm           Mercury: 6 s at 4x, release, re-press after 0.5 s, release again
 // env: BIOS=path (main boots a real BIOS, as on device), PRESS (tap A+Start every 1.5 s; PRESS_UNTIL=n stops at main frame n), SHOT=path.wav (write the lane under test),
@@ -14,7 +15,7 @@
 
 #include "../../src/platform/libretro/aux-core.h"
 #include "../../src/platform/libretro/realtime-bgm.h"
-#include "../../src/platform/libretro/realtime-bgm-engine.h"
+#include "../../src/platform/libretro/realtime-bgm-gba.h"
 
 #include <mgba/core/config.h>
 #include <mgba/core/core.h>
@@ -243,6 +244,41 @@ static int exactOrSplit(bool split, int warm, int frames) {
 	return mean >= 0.95 ? 0 : 1;
 }
 
+// Waveforms drift by a note's start inside the frame; what the driver wrote does not.
+static int registers(int warm, int frames) {
+	warmUp(warm);
+	RealtimeBgmSetSpeed(bgm, 4, true);
+	if (!RealtimeBgmActive(bgm)) {
+		printf("no takeover (status %d)\n", RealtimeBgmStatus(bgm));
+		return 1;
+	}
+	int same = 0, changes = 0;
+	uint16_t last[18] = { 0 };
+	for (int f = 0; f < frames; ++f) {
+		mainFrame(NULL, NULL);
+		wallFrame(NULL);
+		uint16_t regs[2][18] = { { 0 } };
+		for (int k = 0; k < 2 && RealtimeBgmActive(bgm); ++k) {
+			struct GBA* g = k ? RealtimeBgmShadowForTesting(bgm, false)->board : mainCore->board;
+			memcpy(regs[k], &g->memory.io[0x60 >> 1], 16 * 2);
+			regs[k][16] = g->timers[0].reload;
+			regs[k][17] = g->timers[1].reload;
+		}
+		same += !memcmp(regs[0], regs[1], sizeof(regs[0]));
+		if (memcmp(regs[0], regs[1], sizeof(regs[0])) && f - same < 3) {
+			for (int i = 0; i < 18; ++i) {
+				if (regs[0][i] != regs[1][i]) {
+					printf("  frame %d %s%X main=%04X music=%04X\n", f, i < 16 ? "0x" : "timer ", i < 16 ? 0x60 + i * 2 : i - 16, regs[0][i], regs[1][i]);
+				}
+			}
+		}
+		changes += !!memcmp(regs[0], last, sizeof(last));
+		memcpy(last, regs[0], sizeof(last));
+	}
+	printf("regs same=%d/%d (main changed on %d) status %d\n", same, frames, changes, RealtimeBgmStatus(bgm));
+	return same == frames && changes > frames / 20 ? 0 : 1;
+}
+
 static int fastForward(int warm, int frames, int speed) {
 	warmUp(warm);
 	RealtimeBgmSetSpeed(bgm, speed, true);
@@ -336,7 +372,7 @@ static int mercury(int warm) {
 
 int main(int argc, char** argv) {
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s rom.gba find|exact|split|ff|merc [warm frames speed]\n", argv[0]);
+		fprintf(stderr, "usage: %s rom.gba find|exact|split|regs|ff|merc [warm frames speed]\n", argv[0]);
 		return 2;
 	}
 	mLogSetDefaultLogger(&logger);
@@ -351,11 +387,18 @@ int main(int argc, char** argv) {
 
 	struct RealtimeBgmM4a m4a;
 	struct RealtimeBgmStream stream;
+	struct RealtimeBgmSrw srw;
+	struct RealtimeBgmHikago hikago;
 	enum retro_bgm_status status = RealtimeBgmLocate(rom, romSize, &m4a);
-	bool streamed = status != RETRO_BGM_OK && RealtimeBgmStreamLocate(rom, romSize, &stream);
-	if (streamed) {
+	if (status != RETRO_BGM_OK && RealtimeBgmStreamLocate(rom, romSize, &stream)) {
 		status = RETRO_BGM_OK;
 		printf("status %d stream log=%08X apply=%08X frame=%08X\n", status, stream.log, stream.apply, stream.frame);
+	} else if (status != RETRO_BGM_OK && RealtimeBgmSrwLocate(rom, romSize, &srw)) {
+		status = RETRO_BGM_OK;
+		printf("status %d srw play=%08X stop=%08X update=%08X\n", status, srw.play, srw.stop, srw.update);
+	} else if (status != RETRO_BGM_OK && RealtimeBgmHikagoLocate(rom, romSize, &hikago)) {
+		status = RETRO_BGM_OK;
+		printf("status %d hikago start=%08X tick=%08X state=%08X\n", status, hikago.start, hikago.tick, hikago.state);
 	} else {
 		printf("status %d SoundMain=%08X VSync=%08X MPlayStart=%08X MPlayStop=%08X\n", status, m4a.soundMain, m4a.soundVSync,
 		       m4a.mplayStart, m4a.mplayStop);
@@ -366,17 +409,15 @@ int main(int argc, char** argv) {
 	}
 	makeMain();
 	struct RealtimeBgmEngine engine;
-	if (streamed) {
-		RealtimeBgmStreamEngine(mainCore, &stream, &engine);
-	} else {
-		RealtimeBgmM4aEngine(mainCore, rom, romSize, &m4a, &engine);
-	}
+	RealtimeBgmGbaEngine(mainCore, rom, romSize, &engine);
 	bgm = RealtimeBgmCreate(mainCore, rom, romSize, &engine, RATE);
 	int warm = argc > 3 ? atoi(argv[3]) : 600;
 	int frames = argc > 4 ? atoi(argv[4]) : 600;
 	int rc = 2;
 	if (!strcmp(argv[2], "exact") || !strcmp(argv[2], "split")) {
 		rc = exactOrSplit(!strcmp(argv[2], "split"), warm, frames);
+	} else if (!strcmp(argv[2], "regs")) {
+		rc = registers(warm, frames);
 	} else if (!strcmp(argv[2], "ff")) {
 		rc = fastForward(warm, frames, argc > 5 ? atoi(argv[5]) : 4);
 	} else if (!strcmp(argv[2], "merc")) {

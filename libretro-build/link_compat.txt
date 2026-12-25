@@ -125,3 +125,5 @@ f4756a4339364901 3b52706bfa2141f6
 6cc904cd98d7cbc4 3b52706bfa2141f6
 # LZ77 truncates under a full BIOS with vbaBugCompat (src/gba/bios.c SWI 0x11/0x12 only, no link path). link-compat passes.
 a5b261b767ae18dd 3b52706bfa2141f6
+# Realtime BGM drivers for Super Robot Taisen A/R/D/J and Hikaru no Go 2 (src/platform/libretro/realtime-bgm* only, shadow cores, no link path). link-compat passes.
+2986c2f48ff58cd6 3b52706bfa2141f6

@@ -3,12 +3,9 @@
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
-#include "realtime-bgm.h"
-#include "realtime-bgm-engine.h"
+#include "realtime-bgm-gba.h"
 
 #include <mgba/core/core.h>
-#include <mgba/internal/arm/isa-inlines.h>
-#include <mgba/internal/gba/gba.h>
 #include <mgba/internal/gba/io.h>
 
 #include <stdlib.h>
@@ -24,8 +21,6 @@
 #define TAG "RTBGMS01"
 #define LOG_MAGIC 0x52544247u
 #define LOG_N 32
-#define SENTINEL 0x08000001u // return address for our calls: the ROM entry, never reached by the player
-#define CALL_BUDGET 2000000
 
 struct Stream {
 	struct mCore* main;
@@ -35,17 +30,9 @@ struct Stream {
 	uint32_t seen[2]; // per shadow (RealtimeBgmShadow.sfx): main's log count already applied
 };
 
-static struct GBA* gbaOf(const struct RealtimeBgmShadow* s) {
-	return s->core->board;
-}
-
-static uint32_t bus32(struct GBA* gba, uint32_t a) {
-	return gba->cpu->memory.load32(gba->cpu, a, NULL);
-}
-
-static uint8_t bus8(struct GBA* gba, uint32_t a) {
-	return gba->cpu->memory.load8(gba->cpu, a, NULL);
-}
+#define gbaOf RealtimeBgmGba
+#define bus32 RealtimeBgmBus32
+#define bus8 RealtimeBgmBus8
 
 static uint32_t rom32(const uint8_t* rom, size_t off) {
 	return rom[off] | rom[off + 1] << 8 | rom[off + 2] << 16 | (uint32_t) rom[off + 3] << 24;
@@ -80,27 +67,7 @@ bool RealtimeBgmStreamLocate(const uint8_t* rom, size_t romSize, struct Realtime
 }
 
 static bool shadowCall(struct Stream* m, struct RealtimeBgmShadow* s, uint32_t fn, uint32_t r0) {
-	struct ARMCore* cpu = gbaOf(s)->cpu;
-	cpu->halted = 0;
-	cpu->cpsr.i = 1;
-	ARMSetPrivilegeMode(cpu, MODE_SYSTEM);
-	cpu->gprs[0] = r0;
-	cpu->gprs[ARM_SP] = m->sp[s->sfx];
-	cpu->gprs[ARM_LR] = SENTINEL;
-	cpu->cpsr.t = 1;
-	_ARMSetMode(cpu, MODE_THUMB);
-	cpu->gprs[ARM_PC] = fn & ~1u;
-	ThumbWritePC(cpu);
-	for (long budget = CALL_BUDGET; budget > 0; --budget) {
-		uint32_t pc = cpu->gprs[ARM_PC];
-		if (pc >= (SENTINEL & ~1u) && pc <= (SENTINEL & ~1u) + 8) { // pc runs ahead by the prefetch
-			GBAHalt(gbaOf(s));
-			return true;
-		}
-		ARMRun(cpu);
-	}
-	GBAHalt(gbaOf(s));
-	return false;
+	return RealtimeBgmGbaCall(s, m->sp[s->sfx], fn, r0, 0);
 }
 
 // Keep the shadow's lane, mute the other: the player only ever sets SOUNDCNT_H whole at init.
@@ -137,17 +104,10 @@ static bool ready(void* state, enum retro_bgm_status* fail) {
 	return bus32(m->mainGba, m->d.log) == LOG_MAGIC;
 }
 
-// Parked: only our calls wake it. Cloned at the end of a main frame, after its VBlank work.
+// Cloned at the end of a main frame, after its VBlank work.
 static void cloned(void* state, struct RealtimeBgmShadow* s) {
 	struct Stream* m = state;
-	struct GBA* g = gbaOf(s);
-	struct ARMCore* cpu = g->cpu;
-	ARMSetPrivilegeMode(cpu, MODE_SYSTEM);
-	m->sp[s->sfx] = cpu->gprs[ARM_SP];
-	g->memory.io[GBA_REG(IE)] = 0;
-	g->memory.io[GBA_REG(IME)] = 0;
-	GBAHalt(g);
-	g->audio.masterVolume = m->mainGba->audio.masterVolume;
+	m->sp[s->sfx] = RealtimeBgmGbaPark(s, m->mainGba);
 	m->seen[s->sfx] = bus32(m->mainGba, m->d.log + 4);
 	keepLane(m, s);
 }
