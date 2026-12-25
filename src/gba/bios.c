@@ -732,7 +732,7 @@ static void _unLz77(struct GBA* gba, int width) {
 						byte = (int16_t) cpu->memory.load16(cpu, disp & ~1, &cycles);
 						if (dest & 1) {
 							byte >>= (disp & 1) * 8;
-							halfword |= byte << 8;
+							halfword |= (byte & 0xFF) << 8;
 							cpu->memory.store16(cpu, dest ^ 1, halfword, &cycles);
 						} else {
 							byte >>= (disp & 1) * 8;
