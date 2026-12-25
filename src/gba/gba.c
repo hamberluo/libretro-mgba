@@ -983,8 +983,9 @@ void GBAFrameStarted(struct GBA* gba) {
 void GBAFrameEnded(struct GBA* gba) {
 	int wasDirty = gba->memory.savedata.dirty;
 	GBASavedataClean(&gba->memory.savedata, gba->video.frameCounter);
+	bool holdCheats = GBASavedataHoldsCheats(&gba->memory.savedata);
 
-	if (gba->cpu->components && gba->cpu->components[CPU_COMPONENT_CHEAT_DEVICE]) {
+	if (!holdCheats && gba->cpu->components && gba->cpu->components[CPU_COMPONENT_CHEAT_DEVICE]) {
 		struct mCheatDevice* device = (struct mCheatDevice*) gba->cpu->components[CPU_COMPONENT_CHEAT_DEVICE];
 		size_t i;
 		for (i = 0; i < mCheatSetsSize(&device->cheats); ++i) {
@@ -993,6 +994,8 @@ void GBAFrameEnded(struct GBA* gba) {
 				mCheatRefresh(device, &cheats->d);
 			}
 		}
+		// A code may itself target save memory
+		gba->memory.savedata.accessed = false;
 	}
 
 	if (gba->stream && gba->stream->postVideoFrame) {

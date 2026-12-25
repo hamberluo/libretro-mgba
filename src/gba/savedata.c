@@ -30,6 +30,11 @@
 // This needs real testing, and is only an estimation currently
 #define EEPROM_SETTLE_CYCLES 115000
 
+// Games pause a few frames between blocks of one save
+#define CHEAT_HOLD_FRAMES 10
+// A game that uses save memory as work RAM still gets its codes
+#define CHEAT_HOLD_MAX 600
+
 mLOG_DEFINE_CATEGORY(GBA_SAVE, "GBA Savedata", "gba.savedata");
 
 static void _flashSwitchBank(struct GBASavedata* savedata, int bank);
@@ -57,6 +62,9 @@ void GBASavedataInit(struct GBASavedata* savedata, struct VFile* vf) {
 	savedata->maskWriteback = false;
 	savedata->dirty = 0;
 	savedata->dirtAge = 0;
+	savedata->accessed = false;
+	savedata->holdFrames = 0;
+	savedata->heldFrames = 0;
 	savedata->dust.name = "GBA Savedata Settling";
 	savedata->dust.priority = 0x70;
 	savedata->dust.context = savedata;
@@ -408,6 +416,7 @@ void GBASavedataInitSRAM512(struct GBASavedata* savedata) {
 }
 
 uint8_t GBASavedataReadFlash(struct GBASavedata* savedata, uint16_t address) {
+	savedata->accessed = true;
 	if (savedata->command == FLASH_COMMAND_ID) {
 		if (savedata->type == GBA_SAVEDATA_FLASH512) {
 			if (address < 2) {
@@ -430,6 +439,7 @@ uint8_t GBASavedataReadFlash(struct GBASavedata* savedata, uint16_t address) {
 }
 
 void GBASavedataWriteFlash(struct GBASavedata* savedata, uint16_t address, uint8_t value) {
+	savedata->accessed = true;
 	switch (savedata->flashState) {
 	case FLASH_STATE_RAW:
 		switch (savedata->command) {
@@ -539,6 +549,7 @@ static void _ensureEeprom(struct GBASavedata* savedata, uint32_t size) {
 }
 
 void GBASavedataWriteEEPROM(struct GBASavedata* savedata, uint16_t value, uint32_t writeSize) {
+	savedata->accessed = true;
 	switch (savedata->command) {
 	// Read header
 	case EEPROM_COMMAND_NULL:
@@ -592,6 +603,7 @@ void GBASavedataWriteEEPROM(struct GBASavedata* savedata, uint16_t value, uint32
 }
 
 uint16_t GBASavedataReadEEPROM(struct GBASavedata* savedata) {
+	savedata->accessed = true;
 	if (savedata->command != EEPROM_COMMAND_READ) {
 		if (!mTimingIsScheduled(&savedata->p->timing, &savedata->dust)) {
 			return 1;
@@ -615,6 +627,26 @@ uint16_t GBASavedataReadEEPROM(struct GBASavedata* savedata) {
 		return data & 0x1;
 	}
 	return 0;
+}
+
+// Call once a frame. Games checksum and copy their save over several frames, so
+// a code that writes in between leaves a save the game rejects.
+bool GBASavedataHoldsCheats(struct GBASavedata* savedata) {
+	if (savedata->accessed) {
+		savedata->accessed = false;
+		savedata->holdFrames = CHEAT_HOLD_FRAMES;
+	} else if (savedata->holdFrames) {
+		--savedata->holdFrames;
+	}
+	if (!savedata->holdFrames) {
+		savedata->heldFrames = 0;
+		return false;
+	}
+	if (savedata->heldFrames == CHEAT_HOLD_MAX) {
+		return false;
+	}
+	++savedata->heldFrames;
+	return true;
 }
 
 void GBASavedataClean(struct GBASavedata* savedata, uint32_t frameCount) {
