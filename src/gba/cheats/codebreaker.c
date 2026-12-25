@@ -199,6 +199,7 @@ bool GBACheatAddCodeBreaker(struct GBACheatSet* cheats, uint32_t op1, uint16_t o
 
 	if (cheats->incompleteCheat != COMPLETE) {
 		struct mCheat* incompleteCheat = mCheatListGetPointer(&cheats->d.list, cheats->incompleteCheat);
+		uint32_t address = incompleteCheat->address;
 		if (cheats->remainingAddresses) {
 			unsigned halfword = op1 >> 16;
 			incompleteCheat->operand = ((halfword >> 8) | (halfword << 8)) & 0xFFFF;
@@ -209,11 +210,11 @@ bool GBACheatAddCodeBreaker(struct GBACheatSet* cheats, uint32_t op1, uint16_t o
 				cheat = mCheatListAppend(&cheats->d.list);
 				cheat->type = CHEAT_ASSIGN;
 				cheat->width = 2;
-				cheat->address = incompleteCheat->address + 2;
+				address += 2;
+				cheat->address = address;
 				cheat->operand = ((halfword >> 8) | (halfword << 8)) & 0xFFFF;
 				cheat->repeat = 1;
 				--cheats->remainingAddresses;
-				incompleteCheat = cheat;
 			}
 
 			if (cheats->remainingAddresses) {
@@ -221,11 +222,11 @@ bool GBACheatAddCodeBreaker(struct GBACheatSet* cheats, uint32_t op1, uint16_t o
 				cheat = mCheatListAppend(&cheats->d.list);
 				cheat->type = CHEAT_ASSIGN;
 				cheat->width = 2;
-				cheat->address = incompleteCheat->address + 2;
+				address += 2;
+				cheat->address = address;
 				cheat->operand = ((halfword >> 8) | (halfword << 8)) & 0xFFFF;
 				cheat->repeat = 1;
 				--cheats->remainingAddresses;
-				incompleteCheat = cheat;
 			}
 
 			if (!cheats->remainingAddresses) {
@@ -234,7 +235,8 @@ bool GBACheatAddCodeBreaker(struct GBACheatSet* cheats, uint32_t op1, uint16_t o
 				cheat = mCheatListAppend(&cheats->d.list);
 				cheat->type = CHEAT_ASSIGN;
 				cheat->width = 2;
-				cheat->address = incompleteCheat->address + 2;
+				address += 2;
+				cheat->address = address;
 				cheat->repeat = 1;
 				cheats->incompleteCheat = mCheatListIndex(&cheats->d.list, cheat);
 			}
