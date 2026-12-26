@@ -73,7 +73,7 @@ static void gxa_regs_handshake(void) {
 	CHECK(core->busRead16(core, REG(2)) == 0x3141);
 	core->busWrite16(core, REG(4), 0x1234);
 	CHECK(core->busRead16(core, REG(4)) == (0x1234 ^ 0x5847));
-	CHECK(core->busRead16(core, REG(6)) == 0x0102);
+	CHECK(core->busRead16(core, REG(6)) == 0x0103);
 	CHECK(core->busRead16(core, REG(8)) == 0x0401);
 	CHECK(core->busRead32(core, REG(0)) == 0x31415847);
 	unload(core);

@@ -6,7 +6,7 @@
 #ifndef LIBRETRO_GXA_H
 #define LIBRETRO_GXA_H
 
-// GXA external audio (the gba-gxa repository's SPEC.md): a GBA ROM plays tracks from a .gxa pack.
+// GXA external audio (the gba-gxa repository's SPEC.md): a GBA or Game Boy ROM plays tracks from a .gxa pack.
 // Frontends resolve these with dlsym; other cores lack them. Without a call to
 // retro_gxa_load, retro_load_game loads <rom path without extension>.gxa when
 // it exists, then every <rom path without extension>.*.gxa (GXA 1.2: one pack per kind of audio).
@@ -31,7 +31,7 @@ enum retro_gxa_status {
 	RETRO_GXA_HEADER_ONLY = 2, // matched by game code and title only (no version, or one outside the pack's)
 	RETRO_GXA_NO_MATCH = 3,
 	RETRO_GXA_BAD_PACK = 4,
-	RETRO_GXA_NOT_GBA = 5,
+	RETRO_GXA_NOT_GBA = 5,     // no game loaded, or in a link
 	RETRO_GXA_OVERLAP = 6,     // retro_gxa_add: a track id is in a pack already loaded, or 4 packs are
 };
 

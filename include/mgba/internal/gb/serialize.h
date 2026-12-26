@@ -10,6 +10,10 @@
 
 CXX_GUARD_START
 
+enum GBExtdataSubsystem {   // extra state, from EXTDATA_SUBSYSTEM_START
+	GB_SUBSYSTEM_GXA = 0,
+};
+
 #include <mgba/core/core.h>
 #include <mgba/internal/gb/gb.h>
 

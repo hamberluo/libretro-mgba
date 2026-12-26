@@ -12,6 +12,7 @@
 #include <mgba/internal/gb/io.h>
 #ifdef M_CORE_GBA
 #include <mgba/internal/gba/audio.h>
+#include <mgba/internal/gba/gxa.h>
 #endif
 
 #define AUDIO_BUFFER_SAMPLES 0x4000
@@ -830,6 +831,11 @@ static void _sample(struct mTiming* timing, void* user, uint32_t cyclesLate) {
 
 	mCoreSyncLockAudio(audio->p->sync);
 	mAudioBufferWrite(&audio->buffer, (int16_t*) audio->currentSamples, GB_MAX_SAMPLES);
+	if (audio->p->gxa) {
+		// external audio runs on the same clock as the game's own samples
+		unsigned clock = audio->p->model & GB_MODEL_SGB ? SGB_SM83_FREQUENCY : DMG_SM83_FREQUENCY;
+		GXAProduce(audio->p->gxa, GB_MAX_SAMPLES, clock / SAMPLE_INTERVAL);
+	}
 	if (audio->p->stream) {
 		if (audio->p->stream->postAudioFrame) {
 			int i;

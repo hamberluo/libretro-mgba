@@ -87,6 +87,7 @@ struct GBXMetadata {
 struct SM83Core;
 struct mCoreSync;
 struct mAVStream;
+struct GXA;
 struct GB {
 	struct mCPUComponent d;
 
@@ -127,6 +128,7 @@ struct GB {
 
 	struct mCoreCallbacksList coreCallbacks;
 	struct mAVStream* stream;
+	struct GXA* gxa;   // external audio ($FF60-$FF63); NULL without
 
 	bool cpuBlocked;
 	bool earlyExit;

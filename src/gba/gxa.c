@@ -54,7 +54,7 @@ enum {
 
 #define GXA_ID 0x5847
 #define GXA_ID1 0x3141
-#define GXA_VERSION 0x0102
+#define GXA_VERSION 0x0103
 #define GXA_UNITY 256
 #define GXA_CACHE 1024   // decoded source frames per channel
 #define GXA_RING 8192    // rendered output frames

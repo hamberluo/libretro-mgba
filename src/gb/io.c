@@ -6,6 +6,7 @@
 #include <mgba/internal/gb/io.h>
 
 #include <mgba/internal/gb/gb.h>
+#include <mgba/internal/gba/gxa.h>
 #include <mgba/internal/gb/sio.h>
 #include <mgba/internal/gb/serialize.h>
 
@@ -198,6 +199,15 @@ void GBIOReset(struct GB* gb) {
 }
 
 void GBIOWrite(struct GB* gb, unsigned address, uint8_t value) {
+	if (gb->gxa && address >= GXA_GB_INDEX && address < GXA_GB_END) {
+		// index and low byte stay in io[], which a state keeps
+		if (address == GXA_GB_HIGH) {
+			GXAWrite16(gb->gxa, gb->memory.io[GXA_GB_INDEX] & (GXA_SIZE - 2), gb->memory.io[GXA_GB_LOW] | value << 8);
+		} else {
+			gb->memory.io[address] = value;
+		}
+		return;
+	}
 	switch (address) {
 	case GB_REG_SB:
 		GBSIOWriteSB(&gb->sio, value);
@@ -549,6 +559,19 @@ static uint8_t _readKeysFiltered(struct GB* gb) {
 }
 
 uint8_t GBIORead(struct GB* gb, unsigned address) {
+	if (gb->gxa && address >= GXA_GB_INDEX && address < GXA_GB_END) {
+		uint8_t index = gb->memory.io[GXA_GB_INDEX];
+		switch (address) {
+		case GXA_GB_INDEX:
+			return index;
+		case GXA_GB_LOW:
+			return GXARead16(gb->gxa, index & (GXA_SIZE - 2));
+		case GXA_GB_HIGH:
+			return GXARead16(gb->gxa, index & (GXA_SIZE - 2)) >> 8;
+		default:
+			return 0xFF;
+		}
+	}
 	switch (address) {
 	case GB_REG_JOYP:
 		mCALLBACKS_INVOKE(gb, keysRead);

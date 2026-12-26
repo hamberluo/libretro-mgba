@@ -127,7 +127,7 @@ static size_t dataSize;
 static void* savedata;
 static size_t savedataSize;
 
-// GXA (libretro_gxa.h): attached to every GBA main core, a pack or not.
+// GXA (libretro_gxa.h): attached to every main core, a pack or not.
 static struct GXA* gxa;
 static int gxaStatus;
 static float gxaVolume = 1.f;
@@ -1943,6 +1943,9 @@ void retro_run(void) {
 #ifdef M_CORE_GB
 	if (realtimeBgm && shown->platform(shown) == mPLATFORM_GB) {
 		struct mAudioBuffer* out = RealtimeBgmGameAudio(realtimeBgm, &gbFrameAudio);
+		if (gxa) {
+			out = _gxaMixInto(out);
+		}
 		size_t n;
 		while ((n = mAudioBufferRead(out, audioSampleBuffer, GB_SAMPLES)) > 0) {
 			if (audioLowPassEnabled) {
@@ -2161,12 +2164,32 @@ void retro_reset(void) {
 	_setupMaps(core);
 }
 
+// Where the main core keeps its GXA.
+static struct GXA** _gxaSlot(void) {
+#ifdef M_CORE_GB
+	if (core->platform(core) == mPLATFORM_GB) {
+		return &((struct GB*) core->board)->gxa;
+	}
+#endif
+#ifdef M_CORE_GBA
+	if (core->platform(core) == mPLATFORM_GBA) {
+		return &((struct GBA*) core->board)->gxa;
+	}
+#endif
+	return NULL;
+}
+
+// The rate the main core's audio leaves at: the GB's own, or the GBA's after resampling.
+static unsigned _gxaOutRate(void) {
+	return core->platform(core) == mPLATFORM_GB ? core->audioSampleRate(core) : targetSampleRate;
+}
+
 static void _gxaDetach(void) {
 	if (!gxa) {
 		return;
 	}
-	if (core && core->platform(core) == mPLATFORM_GBA) {
-		((struct GBA*) core->board)->gxa = NULL;
+	if (core && _gxaSlot()) {
+		*_gxaSlot() = NULL;
 	}
 	GXADestroy(gxa);
 	gxa = NULL;
@@ -2175,13 +2198,13 @@ static void _gxaDetach(void) {
 
 static void _gxaAttach(const char* path) {
 	gxaStatus = RETRO_GXA_NONE;
-	if (core->platform(core) != mPLATFORM_GBA) {
+	if (!_gxaSlot()) {
 		return;
 	}
 	gxa = GXACreate();
 	GXASetAudible(gxa, gxaAudible);
 	GXASetLane(gxa, gxaLane);
-	((struct GBA*) core->board)->gxa = gxa;
+	*_gxaSlot() = gxa;
 	if (!path) {
 		return;
 	}
@@ -2874,6 +2897,9 @@ static void _postAudioBuffer(struct mAVStream* stream, struct mAudioBuffer* buff
 		}
 		return;
 	}
+	if (gxa) {
+		buffer = _gxaMixInto(buffer);
+	}
 	int produced = mAudioBufferRead(buffer, audioSampleBuffer, GB_SAMPLES);
 	if (produced > 0) {
 		if (audioLowPassEnabled) {
@@ -3264,10 +3290,10 @@ RETRO_API void retro_bgm_run(unsigned frames) {
 	}
 	if (gxa && GXALaneActive(gxa)) {
 		// at the output rate, as the m4a lane
-		gxaLaneDue += frames * (double) targetSampleRate * core->frameCycles(core) / core->frequency(core);
+		gxaLaneDue += frames * (double) _gxaOutRate() * core->frameCycles(core) / core->frequency(core);
 		unsigned n = (unsigned) gxaLaneDue;
 		gxaLaneDue -= n;
-		GXAProduceLane(gxa, n, targetSampleRate);
+		GXAProduceLane(gxa, n, _gxaOutRate());
 	}
 }
 
@@ -3321,8 +3347,17 @@ static int _gxaOpen(const char* path, struct GXAPack** out) {
 	if (!pack) {
 		return RETRO_GXA_BAD_PACK;
 	}
-	struct GBA* gba = core->board;
-	enum GXAMatch match = GXAPackMatch(pack, gba->memory.rom, gba->pristineRomSize);   // romSize counts the padding
+	const void* rom;
+	size_t romSize;
+	if (core->platform(core) == mPLATFORM_GB) {
+		rom = data;
+		romSize = dataSize;
+	} else {
+		struct GBA* gba = core->board;
+		rom = gba->memory.rom;
+		romSize = gba->pristineRomSize;   // memory.romSize counts the padding
+	}
+	enum GXAMatch match = GXAPackMatch(pack, rom, romSize);
 	if (match == GXA_MATCH_NONE) {
 		GXAPackClose(pack);
 		return RETRO_GXA_NO_MATCH;

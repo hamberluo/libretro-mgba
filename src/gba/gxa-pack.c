@@ -276,14 +276,15 @@ enum GXAMatch GXAPackMatch(const struct GXAPack* pack, const void* rom, size_t s
 			}
 		} else if (size >= 0xBD) {
 			const char* h = rom;
+			bool gb = size >= 0x150 && !memcmp(&h[0x104], "\xCE\xED\x66\x66", 4);   // the logo: a Game Boy header
 			char title[13] = { 0 };
-			memcpy(title, &h[0xA0], 12);
+			memcpy(title, &h[gb ? 0x134 : 0xA0], gb ? 11 : 12);
 			size_t len = strlen(title);
 			while (len && title[len - 1] == ' ') {
 				title[--len] = '\0';
 			}
-			if (!memcmp(&h[0xAC], r->code, 4) && !strcmp(title, r->title)) {
-				uint8_t version = h[0xBC];
+			if (!memcmp(&h[gb ? 0x13F : 0xAC], r->code, 4) && !strcmp(title, r->title)) {
+				uint8_t version = h[gb ? 0x14C : 0xBC];
 				if (r->lo >= 0 && version >= r->lo && version <= r->hi) {
 					best = GXA_MATCH_VERSION;
 				} else if (best < GXA_MATCH_HEADER) {

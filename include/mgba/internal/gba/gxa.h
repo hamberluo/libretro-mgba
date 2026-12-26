@@ -10,12 +10,17 @@
 
 CXX_GUARD_START
 
-// GXA: external audio for GBA ROMs (the gba-gxa repository's SPEC.md). A ROM writes registers at
-// 0x04FFFA00; the emulator plays tracks from a .gxa pack (a store-only zip).
+// GXA: external audio for GBA and Game Boy ROMs (the gba-gxa repository's SPEC.md). A GBA ROM writes registers at
+// 0x04FFFA00, a Game Boy ROM reaches the same registers through $FF60-$FF63 (GXA 1.3); the emulator plays
+// tracks from a .gxa pack (a store-only zip).
 
 #define GXA_BASE 0xFFFA00
 #define GXA_SIZE 0x80
 #define GXA_CHANNELS 4
+#define GXA_GB_INDEX 0x60   // the register's offset
+#define GXA_GB_LOW 0x61     // written: held until the high byte
+#define GXA_GB_HIGH 0x62    // written: stores both bytes
+#define GXA_GB_END 0x64
 #define GXA_PACKS 4   // a game's packs (GXA 1.2: voice, music, ...)
 
 struct VFile;

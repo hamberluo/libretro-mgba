@@ -30,7 +30,7 @@ static int failures;
 #define REG(off) (0x04FFFA00 + (off))
 #define FULL (0.5 / sqrt(2) * 32767)
 
-static int16_t captured[48000 * 4];
+static int16_t captured[131072 * 2];
 static size_t nCaptured;
 
 static bool env(unsigned cmd, void* data) {
@@ -282,6 +282,122 @@ static void gxa_libretro_music_lane_with_stream(void) {
 	retro_unload_game();
 }
 
+// A Game Boy ROM: the logo, a title at 0x134, a game code at 0x13F and the version at 0x14C (GXA 1.3).
+static uint8_t gbRom[0x8000];
+static void makeGbRom(const char* code) {
+	memset(gbRom, 0, sizeof(gbRom));
+	static const uint8_t logo[48] = {
+		0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83, 0x00, 0x0C, 0x00, 0x0D,
+		0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E, 0xDC, 0xCC, 0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99,
+		0xBB, 0xBB, 0x67, 0x63, 0x6E, 0x0E, 0xEC, 0xCC, 0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E };
+	memcpy(&gbRom[0x100], "\x00\xC3\x50\x01", 4);   // jp $150
+	memcpy(&gbRom[0x104], logo, sizeof(logo));
+	memcpy(&gbRom[0x134], "GXA TEST", 8);
+	memcpy(&gbRom[0x13F], code, 4);
+	gbRom[0x143] = 0xC0;
+	gbRom[0x14C] = 3;
+	uint8_t sum = 0;
+	int i;
+	for (i = 0x134; i < 0x14D; ++i) {
+		sum -= gbRom[i] + 1;
+	}
+	gbRom[0x14D] = sum;
+	memcpy(&gbRom[0x150], "\x18\xFE", 2);   // jr @
+}
+
+static void loadGb(const char* code) {
+	makeGbRom(code);
+	struct retro_game_info info = { .path = NULL, .data = gbRom, .size = sizeof(gbRom) };
+	CHECK(retro_load_game(&info));
+	retro_run();
+}
+
+static void gbWrite(int reg, int value) {
+	struct mCore* core = RetroCoreForTesting();
+	core->busWrite8(core, 0xFF60, reg);
+	core->busWrite8(core, 0xFF61, value & 0xFF);
+	core->busWrite8(core, 0xFF62, value >> 8);
+}
+
+static int gbRead(int reg) {
+	struct mCore* core = RetroCoreForTesting();
+	core->busWrite8(core, 0xFF60, reg);
+	return core->busRead8(core, 0xFF61) | core->busRead8(core, 0xFF62) << 8;
+}
+
+static void gxa_libretro_gb(void) {
+	loadGb("ZZZZ");
+	CHECK(retro_gxa_load(fixture) == RETRO_GXA_NO_MATCH);
+	gbWrite(4, 0x1234);
+	CHECK(gbRead(4) == (0x1234 ^ 0x5847));
+	CHECK(gbRead(8) == 0x0400);
+	retro_unload_game();
+
+	loadGb("GXAT");
+	CHECK(retro_gxa_load(fixture) == RETRO_GXA_HEADER_ONLY);
+	struct mCore* core = RetroCoreForTesting();
+	CHECK(gbRead(8) == 0x0401);
+	CHECK(core->busRead8(core, 0xFF60) == 8);
+	CHECK(core->busRead8(core, 0xFF63) == 0xFF);
+	gbWrite(0x10, 1);
+	gbWrite(0x12, 1);
+	size_t n = runCapture(2, 20);
+	NEAR(n, outRate() * 20 / 59.73, outRate() / 50);
+	NEAR(freq(captured, n, outRate()), 440, 440 * 0.02);
+	NEAR(rms(captured, n), FULL, FULL * 0.05);
+	NEAR(gbRead(0x1C), 23 * 1000 / 59.73, 40);
+
+	// a state brings the channel and its place back; a reset stops it
+	size_t size = retro_serialize_size();
+	void* state = malloc(size);
+	CHECK(retro_serialize(state, size));
+	int at = gbRead(0x1C);
+	runCapture(0, 20);
+	CHECK(gbRead(0x1C) > at + 200);
+	CHECK(retro_unserialize(state, size));
+	NEAR(gbRead(0x1C), at, 20);
+	CHECK(gbRead(0x18) == 1);
+	free(state);
+	retro_reset();
+	CHECK(gbRead(0x18) == 0);
+	retro_unload_game();
+}
+
+// Fast-forward: a Game Boy game's MUSIC channel keeps 1x on the realtime lane too, at the GB's own output rate
+static void gxa_libretro_gb_music_lane(void) {
+	loadGb("GXAT");
+	retro_gxa_load(fixture);
+	gbWrite(0x60, 1 << 3);
+	gbWrite(0x40, 2);
+	gbWrite(0x42, 2);
+	retro_bgm_set_speed(4, true);
+	CHECK(retro_bgm_active());
+	static int16_t lane[0x20000 * 2];
+	size_t n = 0, k;
+	int i;
+	for (i = 0; i < 30; ++i) {
+		retro_run();
+		retro_bgm_run(1);
+		n += retro_bgm_read(&lane[n * 2], 0x20000 - n);
+	}
+	NEAR(gbRead(0x4C), 500, 20);
+	NEAR(n, outRate() / 2, outRate() / 50);
+	for (k = 0; k < n; ++k) {
+		lane[k] = lane[k * 2];
+	}
+	NEAR(freq(lane, n, outRate()), 880, 880 * 0.02);
+	retro_bgm_set_speed(1, true);
+	retro_unload_game();
+}
+
+static void gxa_libretro_gb_version(void) {
+	char pack[1024];
+	snprintf(pack, sizeof(pack), "%.*s/version.gxa", (int) (strrchr(fixture, '/') - fixture), fixture);
+	loadGb("GXAT");
+	CHECK(retro_gxa_load(pack) == RETRO_GXA_OK);   // 3 is in [2, 5]
+	retro_unload_game();
+}
+
 static void copyFile(const char* from, const char* to) {
 	FILE* in = fopen(from, "rb");
 	FILE* f = fopen(to, "wb");
@@ -375,6 +491,9 @@ int main(void) {
 	gxa_libretro_music_lane_with_stream();
 	gxa_libretro_autoload();
 	gxa_libretro_link();
+	gxa_libretro_gb();
+	gxa_libretro_gb_version();
+	gxa_libretro_gb_music_lane();
 	gxa_libretro_sha1_unpadded();
 	retro_deinit();
 	printf("gxa-libretro: %s\n", failures ? "FAILED" : "ok");
