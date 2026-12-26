@@ -2285,6 +2285,15 @@ static struct mAudioBuffer* _gxaMixInto(struct mAudioBuffer* game) {
 	int32_t target = GXAGameGain(gxa);
 	int32_t vol = (int32_t) (gxaVolume * 256);
 	size_t n;
+	// Nothing to mix: a Game Boy game's frames pass as they are. (A GBA game's go on to a resampler, which wants one source.)
+	if (core->platform(core) == mPLATFORM_GB && target == 256 && gxaGameGlide.set && gxaGameGlide.now == 256 << 16 &&
+	    GXAQuiet(gxa) && !mAudioBufferAvailable(&gxaMix)) {
+		size_t waiting = GXAAvailable(gxa);
+		n = mAudioBufferAvailable(game);
+		waiting = waiting > n ? waiting - n : 0;
+		GXASkip(gxa, waiting < 1024 ? waiting : 1024);
+		return game;
+	}
 	while ((n = mAudioBufferRead(game, g, CHUNK)) > 0) {
 		size_t got = GXARead(gxa, x, n);
 		size_t i;

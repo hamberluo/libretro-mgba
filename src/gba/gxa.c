@@ -83,6 +83,7 @@ struct GXAChannel {
 
 struct GXARing {
 	int16_t buf[GXA_RING * 2];
+	size_t quiet;   // the newest frames that are silence
 	size_t read;
 	size_t count;
 };
@@ -461,6 +462,7 @@ static void _put(struct GXARing* r, const float mix[2]) {
 		r->read = (r->read + 1) % GXA_RING;
 		--r->count;
 	}
+	r->quiet = 0;
 	size_t w = (r->read + r->count) % GXA_RING;
 	r->buf[w * 2] = mix[0] > 32767 ? 32767 : mix[0] < -32768 ? -32768 : (int16_t) mix[0];
 	r->buf[w * 2 + 1] = mix[1] > 32767 ? 32767 : mix[1] < -32768 ? -32768 : (int16_t) mix[1];
@@ -479,6 +481,7 @@ static void _putSilence(struct GXARing* r, size_t frames) {
 	size_t over = r->count + frames > GXA_RING ? r->count + frames - GXA_RING : 0;
 	r->read = (r->read + over) % GXA_RING;
 	r->count += frames - over;
+	r->quiet = r->quiet + frames > GXA_RING ? GXA_RING : r->quiet + frames;
 }
 
 // The channels in mask (playing), frames output frames at rate, into r.
@@ -558,6 +561,10 @@ void GXASkip(struct GXA* gxa, size_t keep) {
 
 size_t GXAAvailable(const struct GXA* gxa) {
 	return gxa->ring.count;
+}
+
+bool GXAQuiet(const struct GXA* gxa) {
+	return gxa->ring.quiet >= gxa->ring.count;
 }
 
 void GXASetAudible(struct GXA* gxa, bool audible) {
