@@ -130,6 +130,8 @@ static size_t savedataSize;
 // GXA (libretro_gxa.h): attached to every main core, a pack or not.
 static struct GXA* gxa;
 static int gxaStatus;
+static struct GXA* gxaBeforeLink;   // a linked machine has none: kept here, packs and all, until the link ends
+static int gxaStatusBeforeLink;
 static float gxaVolume = 1.f;
 static bool gxaAudible = true;
 static struct mAudioBuffer gxaMix;
@@ -2196,6 +2198,30 @@ static void _gxaDetach(void) {
 	gxaStatus = RETRO_GXA_NONE;
 }
 
+static void _gxaSuspend(void) {
+	if (!gxa) {
+		return;
+	}
+	*_gxaSlot() = NULL;
+	gxaBeforeLink = gxa;
+	gxaStatusBeforeLink = gxaStatus;
+	gxa = NULL;
+	gxaStatus = RETRO_GXA_NONE;
+}
+
+static void _gxaResume(void) {
+	if (!gxaBeforeLink) {
+		return;
+	}
+	gxa = gxaBeforeLink;
+	gxaStatus = gxaStatusBeforeLink;
+	gxaBeforeLink = NULL;
+	GXADeserialize(gxa, NULL);
+	GXASetAudible(gxa, gxaAudible);
+	GXASetLane(gxa, gxaLane);
+	*_gxaSlot() = gxa;
+}
+
 static void _gxaAttach(const char* path) {
 	gxaStatus = RETRO_GXA_NONE;
 	if (!_gxaSlot()) {
@@ -3176,7 +3202,7 @@ RETRO_API bool retro_link_begin(unsigned players, unsigned localPlayer,
 	// The single-player machine is replaced by the local player's linked one;
 	// `savedata` stays the SAVE_RAM buffer the frontend holds.
 	_realtimeBgmUnload();
-	_gxaDetach();
+	_gxaSuspend();
 	mCoreConfigDeinit(&core->config);
 	core->deinit(core);
 	activeLink = created;
@@ -3239,6 +3265,7 @@ static void _linkEnd(void) {
 	}
 #endif
 	_freeLinkBuffers();
+	_gxaResume();
 }
 
 RETRO_API void retro_link_end(void) {

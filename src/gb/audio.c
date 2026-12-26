@@ -833,7 +833,7 @@ static void _sample(struct mTiming* timing, void* user, uint32_t cyclesLate) {
 	mAudioBufferWrite(&audio->buffer, (int16_t*) audio->currentSamples, GB_MAX_SAMPLES);
 	if (audio->p->gxa) {
 		// external audio runs on the same clock as the game's own samples
-		unsigned clock = audio->p->model & GB_MODEL_SGB ? SGB_SM83_FREQUENCY : DMG_SM83_FREQUENCY;
+		unsigned clock = audio->p->model == GB_MODEL_SGB ? SGB_SM83_FREQUENCY : DMG_SM83_FREQUENCY;
 		GXAProduce(audio->p->gxa, GB_MAX_SAMPLES, clock / SAMPLE_INTERVAL);
 	}
 	if (audio->p->stream) {

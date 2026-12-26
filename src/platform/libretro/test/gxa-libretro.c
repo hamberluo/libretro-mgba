@@ -33,9 +33,14 @@ static int failures;
 static int16_t captured[131072 * 2];
 static size_t nCaptured;
 
+static const char* gbModel;   // the mgba_gb_model option, NULL: as it comes
+
 static bool env(unsigned cmd, void* data) {
-	UNUSED(cmd);
-	UNUSED(data);
+	if (cmd == RETRO_ENVIRONMENT_GET_VARIABLE && gbModel) {
+		struct retro_variable* var = data;
+		var->value = strcmp(var->key, "mgba_gb_model") ? NULL : gbModel;
+		return var->value != NULL;
+	}
 	return false;
 }
 static void video(const void* data, unsigned w, unsigned h, size_t pitch) {
@@ -363,6 +368,23 @@ static void gxa_libretro_gb(void) {
 	retro_unload_game();
 }
 
+// The track's pitch is the same whatever Game Boy it runs on.
+static void gxa_libretro_gb_models(void) {
+	static const char* const models[] = { "Game Boy", "Super Game Boy", "Game Boy Color", "Super Game Boy Color", "Game Boy Advance" };
+	size_t i;
+	for (i = 0; i < sizeof(models) / sizeof(*models); ++i) {
+		gbModel = models[i];
+		loadGb("GXAT");
+		CHECK(retro_gxa_load(fixture) == RETRO_GXA_HEADER_ONLY);
+		gbWrite(0x10, 1);
+		gbWrite(0x12, 1);
+		size_t n = runCapture(2, 40);
+		NEAR(freq(captured, n, outRate()), 440, 4);
+		retro_unload_game();
+	}
+	gbModel = NULL;
+}
+
 // Fast-forward: a Game Boy game's MUSIC channel keeps 1x on the realtime lane too, at the GB's own output rate
 static void gxa_libretro_gb_music_lane(void) {
 	loadGb("GXAT");
@@ -470,6 +492,18 @@ static void gxa_libretro_link(void) {
 	CHECK(retro_link_begin(2, 0, saves, 0));
 	CHECK(retro_gxa_status() == RETRO_GXA_NONE);
 	retro_link_end();
+	// the game goes on alone, with its pack
+	CHECK(retro_gxa_status() == RETRO_GXA_HEADER_ONLY);
+	struct mCore* core = RetroCoreForTesting();
+	CHECK(core->busRead16(core, REG(8)) == 0x0401);
+	CHECK(core->busRead16(core, REG(0x18)) == 0);
+	play(1, 100);
+	retro_run();
+	CHECK(core->busRead16(core, REG(0x18)) == 1);
+	CHECK(retro_link_begin(2, 0, saves, 0));   // and may be unloaded while linked
+	retro_unload_game();
+	load("GXAT");
+	CHECK(retro_gxa_status() == RETRO_GXA_NONE);
 	retro_unload_game();
 }
 
@@ -493,6 +527,7 @@ int main(void) {
 	gxa_libretro_link();
 	gxa_libretro_gb();
 	gxa_libretro_gb_version();
+	gxa_libretro_gb_models();
 	gxa_libretro_gb_music_lane();
 	gxa_libretro_sha1_unpadded();
 	retro_deinit();
