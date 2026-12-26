@@ -21,6 +21,9 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <mgba/internal/gb/gb.h>
+#include <mgba/internal/sm83/sm83.h>
+
 struct mCore* RetroCoreForTesting(void);
 
 static int failures;
@@ -412,6 +415,106 @@ static void gxa_libretro_gb_music_lane(void) {
 	retro_unload_game();
 }
 
+static double gbTone(void) {
+	gbWrite(0x10, 1);
+	gbWrite(0x12, 1);
+	size_t n = runCapture(2, 40);
+	return freq(captured, n, outRate());
+}
+
+// Double speed changes neither the pitch nor the clock.
+static void gxa_libretro_gb_double_speed(void) {
+	loadGb("GXAT");
+	CHECK(retro_gxa_load(fixture) == RETRO_GXA_HEADER_ONLY);
+	struct mCore* core = RetroCoreForTesting();
+	// ld a, 1 / ldh [$4d], a / stop / jr @
+	static const uint8_t code[] = { 0x3E, 0x01, 0xE0, 0x4D, 0x10, 0x00, 0x18, 0xFE };
+	size_t i;
+	for (i = 0; i < sizeof(code); ++i) {
+		core->busWrite8(core, 0xC000 + i, code[i]);
+	}
+	((struct SM83Core*) core->cpu)->pc = 0xC000;
+	((struct SM83Core*) core->cpu)->memory.setActiveRegion(core->cpu, 0xC000);
+	retro_run();
+	CHECK(((struct GB*) core->board)->doubleSpeed);
+	NEAR(gbTone(), 440, 4);
+	NEAR(gbRead(0x1C), 42 * 1000 / 59.73, 40);
+	retro_unload_game();
+}
+
+static int16_t raw[131072];   // the left side, as captured
+static size_t nRaw;
+static void rawFrame(struct mAVStream* stream, int16_t left, int16_t right) {
+	UNUSED(stream);
+	UNUSED(right);
+	raw[nRaw++] = left;
+}
+
+// Without a pack a Game Boy game sounds and saves as it would without GXA.
+static void gxa_libretro_gb_no_pack(void) {
+	loadGb("ZZZZ");
+	struct mCore* core = RetroCoreForTesting();
+	struct GB* gb = core->board;
+	core->busWrite8(core, 0xFF26, 0x80);
+	core->busWrite8(core, 0xFF25, 0xFF);
+	core->busWrite8(core, 0xFF24, 0x77);
+	core->busWrite8(core, 0xFF12, 0xF0);
+	core->busWrite8(core, 0xFF14, 0x87);
+	runCapture(0, 4);
+	struct mAVStream* before = gb->stream;
+	struct mAVStream stream = *before;
+	stream.postAudioFrame = rawFrame;
+	gb->stream = &stream;
+	nRaw = 0;
+	size_t n = runCapture(0, 30);
+	gb->stream = before;
+	CHECK(rms(captured, n) > 100);
+	size_t late = 0;   // frames made before the capture began
+	while (late < 4096 && memcmp(&captured[late], raw, (n - 4096) * sizeof(*raw))) {
+		++late;
+	}
+	CHECK(late < 4096);
+
+	struct GXA* slot = gb->gxa;
+	size_t size = retro_serialize_size();
+	gb->gxa = NULL;
+	CHECK(size == retro_serialize_size());
+	gb->gxa = slot;
+	retro_unload_game();
+}
+
+// A state without a GXA item (from before 1.3) puts it at rest.
+static void gxa_libretro_gb_old_state(void) {
+	loadGb("GXAT");
+	CHECK(retro_gxa_load(fixture) == RETRO_GXA_HEADER_ONLY);
+	struct GB* gb = RetroCoreForTesting()->board;
+	struct GXA* slot = gb->gxa;
+	gb->gxa = NULL;
+	size_t size = retro_serialize_size();
+	void* state = malloc(size);
+	CHECK(retro_serialize(state, size));
+	gb->gxa = slot;
+	gbTone();
+	CHECK(gbRead(0x18) == 1);
+	CHECK(retro_unserialize(state, size));
+	CHECK(gbRead(0x18) == 0);
+	free(state);
+	retro_unload_game();
+}
+
+// Linked Game Boys have no GXA; the game that goes on alone has it again.
+static void gxa_libretro_gb_link(void) {
+	loadGb("GXAT");
+	CHECK(retro_gxa_load(fixture) == RETRO_GXA_HEADER_ONLY);
+	struct retro_link_player saves[2] = { { NULL, 0 }, { NULL, 0 } };
+	CHECK(retro_link_begin(2, 0, saves, 0));
+	gbWrite(4, 0x1234);
+	CHECK(gbRead(4) == 0xFFFF);
+	retro_link_end();
+	NEAR(gbTone(), 440, 4);
+	retro_unload_game();
+}
+
 static void gxa_libretro_gb_version(void) {
 	char pack[1024];
 	snprintf(pack, sizeof(pack), "%.*s/version.gxa", (int) (strrchr(fixture, '/') - fixture), fixture);
@@ -528,6 +631,10 @@ int main(void) {
 	gxa_libretro_gb();
 	gxa_libretro_gb_version();
 	gxa_libretro_gb_models();
+	gxa_libretro_gb_double_speed();
+	gxa_libretro_gb_no_pack();
+	gxa_libretro_gb_old_state();
+	gxa_libretro_gb_link();
 	gxa_libretro_gb_music_lane();
 	gxa_libretro_sha1_unpadded();
 	retro_deinit();

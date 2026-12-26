@@ -128,4 +128,4 @@ a5b261b767ae18dd 3b52706bfa2141f6
 # Realtime BGM drivers for Super Robot Taisen A/R/D/J and Hikaru no Go 2 (src/platform/libretro/realtime-bgm* only, shadow cores, no link path). link-compat passes.
 2986c2f48ff58cd6 3b52706bfa2141f6
 # GXA 1.3 Game Boy window (src/gb io/audio/core behind a NULL gb->gxa, which link cores have; libretro.c attach). link-compat and link-gb pass.
-3b7dea7006175e7f 3b52706bfa2141f6
+3e45ecda831911fb 3b52706bfa2141f6

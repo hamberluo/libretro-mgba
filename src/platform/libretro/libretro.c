@@ -147,7 +147,8 @@ static inline int32_t _glide(struct GainGlide* g, int32_t target) {
 		g->now = target << 16;
 		g->set = true;
 	}
-	g->now += ((target << 16) - g->now) >> 9;
+	int32_t step = ((target << 16) - g->now) >> 9;
+	g->now = step ? g->now + step : target << 16;   // the last steps round to nothing: arrive
 	return g->now >> 8;   // 65536 = unity
 }
 static void _gxaDetach(void);

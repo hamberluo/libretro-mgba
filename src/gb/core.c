@@ -812,7 +812,7 @@ static bool _GBCoreLoadExtraState(struct mCore* core, const struct mStateExtdata
 
 static bool _GBCoreSaveExtraState(struct mCore* core, struct mStateExtdata* extdata) {
 	struct GB* gb = core->board;
-	if (gb->gxa) {
+	if (gb->gxa && GXAPackCount(gb->gxa)) {   // without a pack a state is as before GXA
 		struct mStateExtdataItem item;
 		GXASerialize(gb->gxa, &item);
 		mStateExtdataPut(extdata, EXTDATA_SUBSYSTEM_START + GB_SUBSYSTEM_GXA, &item);

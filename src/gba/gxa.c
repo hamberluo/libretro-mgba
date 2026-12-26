@@ -467,12 +467,31 @@ static void _put(struct GXARing* r, const float mix[2]) {
 	++r->count;
 }
 
+// As many silent frames, oldest dropped as _put does.
+static void _putSilence(struct GXARing* r, size_t frames) {
+	if (frames > GXA_RING) {
+		frames = GXA_RING;
+	}
+	size_t w = (r->read + r->count) % GXA_RING;
+	size_t first = GXA_RING - w < frames ? GXA_RING - w : frames;
+	memset(&r->buf[w * 2], 0, first * 2 * sizeof(*r->buf));
+	memset(r->buf, 0, (frames - first) * 2 * sizeof(*r->buf));
+	size_t over = r->count + frames > GXA_RING ? r->count + frames - GXA_RING : 0;
+	r->read = (r->read + over) % GXA_RING;
+	r->count += frames - over;
+}
+
 // The channels in mask (playing), frames output frames at rate, into r.
 static void _produce(struct GXA* gxa, struct GXARing* r, unsigned mask, unsigned frames, unsigned rate) {
 	if (!rate) {
 		return;
 	}
 	unsigned n;
+	for (n = 0; n < GXA_CHANNELS && !((mask >> n & 1) && (gxa->ch[n].state & STATE_PLAYING)); ++n);
+	if (n == GXA_CHANNELS) {
+		_putSilence(r, frames);
+		return;
+	}
 	for (n = 0; n < frames; ++n) {
 		float mix[2] = { 0, 0 };
 		size_t i;
