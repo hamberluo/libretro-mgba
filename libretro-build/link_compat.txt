@@ -126,6 +126,11 @@ f4756a4339364901 3b52706bfa2141f6
 # LZ77 truncates under a full BIOS with vbaBugCompat (src/gba/bios.c SWI 0x11/0x12 only, no link path). link-compat passes.
 a5b261b767ae18dd 3b52706bfa2141f6
 # Realtime BGM drivers for Super Robot Taisen A/R/D/J and Hikaru no Go 2 (src/platform/libretro/realtime-bgm* only, shadow cores, no link path). link-compat passes.
+# This hash also takes in the 2026-12-25 upstream sync and the cheat hold during saves, which first had
+# an id of their own (6b29d9cdb66b559a). Kept on the shipped id on purpose: link cores load no states or
+# cheats, and the HLE BIOS fixes leave its output unchanged. Only CMP/CMN/TEQ/TST with Rd=PC can differ,
+# in a mode with an SPSR (IRQ, SVC...); rare in games, absent from the HLE BIOS, and not covered by
+# link-compat, so a desync between 7.17.0 and later is unlikely, not ruled out.
 2986c2f48ff58cd6 3b52706bfa2141f6
 # GXA 1.3 Game Boy window (src/gb io/audio/core behind a NULL gb->gxa, which link cores have; libretro.c attach). link-compat and link-gb pass.
 e9c8101b2da6fcb7 3b52706bfa2141f6
