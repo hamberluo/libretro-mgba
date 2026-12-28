@@ -35,6 +35,7 @@ enum mCheatType {
 	CHEAT_IF_NAND,
 	CHEAT_IF_BUTTON,
 	CHEAT_NEVER,
+	CHEAT_ASSIGN_SEGMENT,
 };
 
 struct mCheat {
@@ -47,6 +48,8 @@ struct mCheat {
 
 	int32_t addressOffset;
 	int32_t operandOffset;
+
+	int segment; // only set for CHEAT_ASSIGN_SEGMENT
 };
 
 struct mCheatPatch {

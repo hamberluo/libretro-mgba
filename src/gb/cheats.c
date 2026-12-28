@@ -53,7 +53,15 @@ static bool GBCheatAddCodebreaker(struct mCheatSet* cheats, uint16_t address, ui
 }
 
 static bool GBCheatAddGameShark(struct mCheatSet* cheats, uint32_t op) {
-	return GBCheatAddCodebreaker(cheats, ((op & 0xFF) << 8) | ((op >> 8) & 0xFF), (op >> 16) & 0xFF);
+	uint16_t address = ((op & 0xFF) << 8) | ((op >> 8) & 0xFF);
+	GBCheatAddCodebreaker(cheats, address, (op >> 16) & 0xFF);
+	// 9n names the WRAM bank. Games switch it mid-frame, so writing to the mapped one corrupts others.
+	if (op >> 28 == 9 && address >> 12 == GB_REGION_WORKING_RAM_BANK1) {
+		struct mCheat* cheat = mCheatListGetPointer(&cheats->list, mCheatListSize(&cheats->list) - 1);
+		cheat->type = CHEAT_ASSIGN_SEGMENT;
+		cheat->segment = (op >> 24) & 7;
+	}
+	return true;
 }
 
 static bool GBCheatAddGameSharkLine(struct mCheatSet* cheats, const char* line) {
@@ -113,7 +121,7 @@ static bool GBCheatAddVBALine(struct mCheatSet* cheats, const char* line) {
 	if (!lineNext || lineNext[0] != ':') {
 		return false;
 	}
-	if (!hex8(line, &value)) {
+	if (!hex8(lineNext + 1, &value)) {
 		return false;
 	}
 	struct mCheat* cheat = mCheatListAppend(&cheats->list);

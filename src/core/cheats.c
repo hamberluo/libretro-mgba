@@ -688,6 +688,9 @@ void mCheatRefresh(struct mCheatDevice* device, struct mCheatSet* cheats) {
 				value = operand;
 				performAssignment = true;
 				break;
+			case CHEAT_ASSIGN_SEGMENT:
+				_patchMem(device->p, address, cheat->segment, cheat->width, operand);
+				break;
 			case CHEAT_ASSIGN_INDIRECT:
 				value = operand;
 				address = _readMem(device->p, address, 4) + cheat->addressOffset;
