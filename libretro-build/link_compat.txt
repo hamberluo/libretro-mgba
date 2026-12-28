@@ -136,3 +136,5 @@ a5b261b767ae18dd 3b52706bfa2141f6
 e9c8101b2da6fcb7 3b52706bfa2141f6
 # Realtime BGM for Hikaru no Go 1 (realtime-bgm-hikago.c, a new call path in realtime-bgm-gba.c); link cores never run either. link-compat passes.
 c19515ff8275a62f 3b52706bfa2141f6
+# GB cheat codes write the bank and value they name (cheats.h, core/cheats.c, gb/cheats.c only); link cores never load cheats. link-compat passes.
+f5803a4e1634d745 3b52706bfa2141f6
