@@ -12,28 +12,29 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Konami's sequencer in Hikaru no Go 2: twelve music and eight effect tracks in one block of IWRAM.
+// Konami's sequencer in Hikaru no Go 1 and 2: the music tracks, the effect tracks, then the driver's own
+// fields in one block of IWRAM.
 // The game's main loop calls start(), which picks up the song and effect asked for, and VBlank tick().
-// The mixer runs in the DMA1 interrupt, 16 samples at a time, so a shadow keeps that one interrupt
-// and spins between our calls instead of halting.
+// The DMA1 interrupt, every 16 samples, mixes in game 2 and in game 1 counts them to start the buffer
+// over, so a shadow keeps that one interrupt and spins between our calls instead of halting. Game 1
+// mixes in tick(), which takes longer than 16 samples: there the interrupt stays on during our calls.
 
-#define SONG_DATA 0x08
-#define EFFECTS 0x15C
-#define EFFECT_COUNT 8
-#define EFFECT_SIZE 0x1C
-#define FLAGS 0x23C
-#define SONG_ASKED 0x23E
-#define SONG 0x242
-#define FADE_STEP 0x246 // u8, then u8: the level faded to
-#define FADE_TARGET 0x247
-#define FADE_IN 0x249
+// From the flags on.
+#define FLAGS 0x0
+#define SONG_ASKED 0x2
+#define SONG 0x6
+#define FADE_STEP 0xA // u8, then u8: the level faded to
+#define FADE_TARGET 0xB
 
 #define FLAG_STOP_MUSIC 0x0001
 #define FLAG_STOP_EFFECTS 0x0004
 #define FLAG_EFFECTS 0x0040 // some effect track plays
 #define FLAG_PLAYING 0x0080
 #define FLAG_PAUSED 0x0100
+#define FLAG_SEEKING 0x2000 // the game ticks a song forward to where it left it
 #define FLAG_TICKED 0x4000 // since the song started
+
+#define NO_SONG 0xFFFF
 
 #define DMA_IRQ_ON 0xC000
 
@@ -43,22 +44,48 @@ struct Hikago {
 	uint32_t sp[2]; // per shadow (RealtimeBgmShadow.sfx)
 	unsigned starts;
 	unsigned startsDone;
-	uint16_t song;
+	bool resumed; // the last start went to the middle of the song
+	uint16_t song; // main's, NO_SONG while none plays
 	uint8_t fadeIn;
 	uint8_t fadeTarget; // main's, as of the last sync
 };
 
-static const uint16_t startSig[] = { 0xB530, 0xF000, 0xF800, 0x4D00, 0x4800, 0x182A, 0x2100, 0x5E54, 0x2C00, 0xDA00,
-	0xE07D, 0x238F, 0x009B, 0x18E8, 0x8801, 0x2080, 0x4008, 0x2800, 0xD020 };
-static const uint16_t tickSig[] = { 0xB500, 0x4A00, 0x218F, 0x0089, 0x1850, 0x8801, 0x2080, 0x0180, 0x4008, 0x2800,
-	0xD102, 0x1C10, 0xF000, 0xF800, 0xBC01, 0x4700 };
-
 #define COUNT(a) (sizeof(a) / sizeof(a[0]))
 
+static const uint16_t startSig1[] = { 0xB510, 0xF000, 0xF800, 0x4800, 0x4684, 0x22C5, 0x0052, 0x4462, 0x2300, 0x5ED4,
+	0x2C00, 0xDB78, 0x20C4, 0x0040, 0x4460, 0x8801, 0x2080, 0x4008, 0x2800, 0xD022 };
+static const uint16_t tickSig1[] = { 0xB500, 0x4A00, 0x21C4, 0x0049, 0x1850, 0x8801, 0x2080, 0x0180, 0x4008, 0x2800,
+	0xD104, 0x1C10, 0xF000, 0xF800, 0xF000, 0xF800, 0xBC01, 0x4700 };
+static const uint16_t startSig2[] = { 0xB530, 0xF000, 0xF800, 0x4D00, 0x4800, 0x182A, 0x2100, 0x5E54, 0x2C00, 0xDA00,
+	0xE07D, 0x238F, 0x009B, 0x18E8, 0x8801, 0x2080, 0x4008, 0x2800, 0xD020 };
+static const uint16_t tickSig2[] = { 0xB500, 0x4A00, 0x218F, 0x0089, 0x1850, 0x8801, 0x2080, 0x0180, 0x4008, 0x2800,
+	0xD102, 0x1C10, 0xF000, 0xF800, 0xBC01, 0x4700 };
+
+static const struct {
+	const uint16_t* start;
+	size_t startCount;
+	const uint16_t* tick;
+	size_t tickCount;
+	struct RealtimeBgmHikagoLayout layout;
+} games[] = {
+	{ startSig1, COUNT(startSig1), tickSig1, COUNT(tickSig1),
+	  { .songData = 0x04, .effects = 0xF8, .effectCount = 6, .effectSize = 0x18, .control = 0x188, .fadeIn = 0x0C,
+	    .mixesInTick = true } },
+	{ startSig2, COUNT(startSig2), tickSig2, COUNT(tickSig2),
+	  { .songData = 0x08, .effects = 0x15C, .effectCount = 8, .effectSize = 0x1C, .control = 0x23C, .fadeIn = 0x0D } },
+};
+
 bool RealtimeBgmHikagoLocate(const uint8_t* rom, size_t romSize, struct RealtimeBgmHikago* out) {
-	long start = RealtimeBgmGbaFind(rom, romSize, startSig, COUNT(startSig));
-	long tick = RealtimeBgmGbaFind(rom, romSize, tickSig, COUNT(tickSig));
-	if (start < 0 || tick < 0) {
+	long start = -1, tick = -1;
+	size_t game = 0;
+	for (; game < COUNT(games); ++game) {
+		start = RealtimeBgmGbaFind(rom, romSize, games[game].start, games[game].startCount);
+		tick = start < 0 ? -1 : RealtimeBgmGbaFind(rom, romSize, games[game].tick, games[game].tickCount);
+		if (tick >= 0) {
+			break;
+		}
+	}
+	if (game == COUNT(games)) {
 		return false;
 	}
 	uint32_t state = RealtimeBgmGbaLiteral(rom, romSize, tick + 2);
@@ -72,6 +99,7 @@ bool RealtimeBgmHikagoLocate(const uint8_t* rom, size_t romSize, struct Realtime
 				.tick = GBA_BASE_ROM0 + (uint32_t) tick,
 				.state = state,
 				.park = GBA_BASE_ROM0 + (uint32_t) off,
+				.layout = games[game].layout,
 			};
 			return true;
 		}
@@ -79,20 +107,24 @@ bool RealtimeBgmHikagoLocate(const uint8_t* rom, size_t romSize, struct Realtime
 	return false;
 }
 
+static uint32_t control(const struct Hikago* m, uint32_t field) {
+	return m->d.state + m->d.layout.control + field;
+}
+
 static uint16_t get16(struct Hikago* m, struct GBA* g, uint32_t field) {
-	return RealtimeBgmBus16(g, m->d.state + field);
+	return RealtimeBgmBus16(g, control(m, field));
 }
 
 static uint8_t get8(struct Hikago* m, struct GBA* g, uint32_t field) {
-	return RealtimeBgmBus8(g, m->d.state + field);
+	return RealtimeBgmBus8(g, control(m, field));
 }
 
 static void set16(struct Hikago* m, struct GBA* g, uint32_t field, uint16_t value) {
-	g->cpu->memory.store16(g->cpu, m->d.state + field, value, NULL);
+	g->cpu->memory.store16(g->cpu, control(m, field), value, NULL);
 }
 
 static void set8(struct Hikago* m, struct GBA* g, uint32_t field, uint8_t value) {
-	g->cpu->memory.store8(g->cpu, m->d.state + field, value, NULL);
+	g->cpu->memory.store8(g->cpu, control(m, field), value, NULL);
 }
 
 static void spin(struct Hikago* m, struct RealtimeBgmShadow* s) {
@@ -112,6 +144,9 @@ static void spin(struct Hikago* m, struct RealtimeBgmShadow* s) {
 }
 
 static bool call(struct Hikago* m, struct RealtimeBgmShadow* s, uint32_t fn) {
+	if (m->d.layout.mixesInTick) {
+		return RealtimeBgmGbaCallFromLoop(s, m->d.park, fn);
+	}
 	bool ok = RealtimeBgmGbaCall(s, m->sp[s->sfx], fn, 0, 0);
 	spin(m, s);
 	return ok;
@@ -120,14 +155,37 @@ static bool call(struct Hikago* m, struct RealtimeBgmShadow* s, uint32_t fn) {
 // Every main frame: at Nx the music shadow only looks at every Nth.
 static void observe(void* state) {
 	struct Hikago* m = state;
-	if ((get16(m, m->main, FLAGS) & (FLAG_PLAYING | FLAG_TICKED)) == FLAG_PLAYING) {
-		++m->starts;
-		m->song = get16(m, m->main, SONG);
-		m->fadeIn = get8(m, m->main, FADE_IN);
+	uint16_t flags = get16(m, m->main, FLAGS);
+	if (flags & FLAG_SEEKING) {
+		return;
 	}
+	uint16_t song = flags & FLAG_PLAYING ? get16(m, m->main, SONG) : NO_SONG;
+	bool fresh = !(flags & FLAG_TICKED);
+	if (song != NO_SONG && (fresh || song != m->song)) {
+		++m->starts;
+		m->resumed = !fresh;
+		m->fadeIn = get8(m, m->main, m->d.layout.fadeIn);
+	}
+	m->song = song;
+}
+
+// The game's own resume ticks the song through from its start; main's tracks have that done.
+static void resumeMusic(struct Hikago* m, struct GBA* g) {
+	const uint16_t taken = FLAG_PLAYING | FLAG_PAUSED | FLAG_TICKED;
+	const struct RealtimeBgmHikagoLayout* l = &m->d.layout;
+	RealtimeBgmGbaCopy(g, m->main, m->d.state, l->effects);
+	RealtimeBgmGbaCopy(g, m->main, control(m, SONG), l->fadeIn + 1 - SONG);
+	m->fadeTarget = get8(m, m->main, FADE_TARGET);
+	set16(m, g, FLAGS, (get16(m, g, FLAGS) & ~(taken | FLAG_STOP_MUSIC)) | (get16(m, m->main, FLAGS) & taken));
 }
 
 static void syncMusic(struct Hikago* m, struct GBA* g) {
+	bool started = m->startsDone != m->starts && m->song != NO_SONG;
+	m->startsDone = m->starts;
+	if (started && m->resumed) {
+		resumeMusic(m, g);
+		return;
+	}
 	uint16_t flags = get16(m, m->main, FLAGS);
 	uint8_t target = get8(m, m->main, FADE_TARGET);
 	if (target != m->fadeTarget) {
@@ -136,10 +194,9 @@ static void syncMusic(struct Hikago* m, struct GBA* g) {
 		set8(m, g, FADE_STEP, get8(m, m->main, FADE_STEP));
 	}
 	uint16_t own = (get16(m, g, FLAGS) & ~FLAG_PAUSED) | (flags & FLAG_PAUSED);
-	if (m->startsDone != m->starts) {
-		m->startsDone = m->starts;
+	if (started) {
 		set16(m, g, SONG_ASKED, m->song);
-		set8(m, g, FADE_IN, m->fadeIn);
+		set8(m, g, m->d.layout.fadeIn, m->fadeIn);
 	} else if (!(flags & FLAG_PLAYING) && (own & FLAG_PLAYING)) {
 		own |= FLAG_STOP_MUSIC;
 	}
@@ -148,11 +205,12 @@ static void syncMusic(struct Hikago* m, struct GBA* g) {
 
 // In lockstep, a track that differs is one the game started or stopped.
 static void syncEffects(struct Hikago* m, struct GBA* g) {
-	for (int i = 0; i < EFFECT_COUNT; ++i) {
-		uint32_t track = m->d.state + EFFECTS + i * EFFECT_SIZE;
-		for (uint32_t b = 0; b < EFFECT_SIZE; ++b) {
+	const struct RealtimeBgmHikagoLayout* l = &m->d.layout;
+	for (uint32_t i = 0; i < l->effectCount; ++i) {
+		uint32_t track = m->d.state + l->effects + i * l->effectSize;
+		for (uint32_t b = 0; b < l->effectSize; ++b) {
 			if (RealtimeBgmBus8(m->main, track + b) != RealtimeBgmBus8(g, track + b)) {
-				RealtimeBgmGbaCopy(g, m->main, track, EFFECT_SIZE);
+				RealtimeBgmGbaCopy(g, m->main, track, l->effectSize);
 				set16(m, g, FLAGS, get16(m, g, FLAGS) | (get16(m, m->main, FLAGS) & FLAG_EFFECTS));
 				break;
 			}
@@ -174,7 +232,7 @@ static bool frame(void* state, struct RealtimeBgmShadow* s) {
 static bool ready(void* state, enum retro_bgm_status* fail) {
 	struct Hikago* m = state;
 	(void) fail;
-	uint32_t data = RealtimeBgmBus32(m->main, m->d.state + SONG_DATA);
+	uint32_t data = RealtimeBgmBus32(m->main, m->d.state + m->d.layout.songData);
 	return data >= GBA_BASE_ROM0 && data < GBA_BASE_ROM0 + GBA_SIZE_ROM0 &&
 	       (get16(m, m->main, FLAGS) & FLAG_PLAYING) &&
 	       (RealtimeBgmBus16(m->main, GBA_BASE_IO | GBA_REG_DMA1CNT_HI) & DMA_IRQ_ON) == DMA_IRQ_ON;

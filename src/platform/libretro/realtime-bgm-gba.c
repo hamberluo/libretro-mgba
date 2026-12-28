@@ -53,6 +53,27 @@ bool RealtimeBgmGbaCall(struct RealtimeBgmShadow* s, uint32_t sp, uint32_t fn, u
 	return false;
 }
 
+static bool runToLoop(struct ARMCore* cpu, uint32_t park) {
+	for (long budget = CALL_BUDGET; budget > 0; --budget) {
+		if (cpu->gprs[ARM_PC] == park + WORD_SIZE_THUMB) {
+			return true;
+		}
+		ARMRun(cpu);
+	}
+	return false;
+}
+
+bool RealtimeBgmGbaCallFromLoop(struct RealtimeBgmShadow* s, uint32_t park, uint32_t fn) {
+	struct ARMCore* cpu = RealtimeBgmGba(s)->cpu;
+	if (!runToLoop(cpu, park)) {
+		return false;
+	}
+	cpu->gprs[ARM_LR] = park | 1;
+	cpu->gprs[ARM_PC] = fn & ~1u;
+	ThumbWritePC(cpu);
+	return runToLoop(cpu, park);
+}
+
 void RealtimeBgmGbaDropSample(struct GBA* g, int channel) {
 	struct GBAAudioFIFO* fifo = channel ? &g->audio.chB : &g->audio.chA;
 	memset(fifo->samples, 0, sizeof(fifo->samples));

@@ -134,3 +134,5 @@ a5b261b767ae18dd 3b52706bfa2141f6
 2986c2f48ff58cd6 3b52706bfa2141f6
 # GXA 1.3 Game Boy window (src/gb io/audio/core behind a NULL gb->gxa, which link cores have; libretro.c attach). link-compat and link-gb pass.
 e9c8101b2da6fcb7 3b52706bfa2141f6
+# Realtime BGM for Hikaru no Go 1 (realtime-bgm-hikago.c, a new call path in realtime-bgm-gba.c); link cores never run either. link-compat passes.
+c19515ff8275a62f 3b52706bfa2141f6

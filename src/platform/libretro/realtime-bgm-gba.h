@@ -36,6 +36,9 @@ static inline uint8_t RealtimeBgmBus8(struct GBA* gba, uint32_t a) {
 uint32_t RealtimeBgmGbaPark(struct RealtimeBgmShadow*, const struct GBA* main);
 // Runs one Thumb function of the game with interrupts masked, then halts. False past the budget.
 bool RealtimeBgmGbaCall(struct RealtimeBgmShadow*, uint32_t sp, uint32_t fn, uint32_t r0, uint32_t r1);
+// The same with interrupts as they are, for a shadow that spins on the `b .` at `park` between calls: an
+// interrupt the last frame ended in finishes first, and the function returns to the loop.
+bool RealtimeBgmGbaCallFromLoop(struct RealtimeBgmShadow*, uint32_t park, uint32_t fn);
 // Drops the sample a Direct Sound channel still holds: its owner is the other shadow.
 void RealtimeBgmGbaDropSample(struct GBA*, int channel);
 void RealtimeBgmGbaCopy(struct GBA* to, struct GBA* from, uint32_t address, uint32_t size);
@@ -66,12 +69,23 @@ struct RealtimeBgmSrw {
 bool RealtimeBgmSrwLocate(const uint8_t* rom, size_t romSize, struct RealtimeBgmSrw* out);
 bool RealtimeBgmSrwEngine(struct mCore* main, const struct RealtimeBgmSrw*, struct RealtimeBgmEngine* out);
 
-// Konami's driver in Hikaru no Go 2 (realtime-bgm-hikago.c).
+// Konami's driver in Hikaru no Go 1 and 2 (realtime-bgm-hikago.c). Offsets in its state.
+struct RealtimeBgmHikagoLayout {
+	uint16_t songData;
+	uint16_t effects; // the music tracks end here
+	uint16_t effectCount;
+	uint16_t effectSize;
+	uint16_t control; // the flags, and the fields after them
+	uint16_t fadeIn;  // from `control`
+	bool mixesInTick; // not in the DMA1 interrupt
+};
+
 struct RealtimeBgmHikago {
 	uint32_t start; // starts the song and effect asked for
 	uint32_t tick;  // once per frame
 	uint32_t state;
 	uint32_t park;  // a `b .` in the ROM
+	struct RealtimeBgmHikagoLayout layout;
 };
 
 bool RealtimeBgmHikagoLocate(const uint8_t* rom, size_t romSize, struct RealtimeBgmHikago* out);

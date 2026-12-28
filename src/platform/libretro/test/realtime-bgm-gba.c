@@ -63,12 +63,23 @@ static void locate_srw_j(void) {
 	free(image);
 }
 
+static void locate_hikago1(void) {
+	size_t size;
+	uint8_t* image = fixture("hikago1", &size);
+	struct RealtimeBgmHikago d;
+	CHECK(RealtimeBgmHikagoLocate(image, size, &d));
+	CHECK(d.start == 0x0805E8E0 && d.tick == 0x0805E73C && d.state == 0x030007C4);
+	CHECK(d.layout.control == 0x188 && d.layout.mixesInTick);
+	free(image);
+}
+
 static void locate_hikago2(void) {
 	size_t size;
 	uint8_t* image = fixture("hikago2", &size);
 	struct RealtimeBgmHikago d;
 	CHECK(RealtimeBgmHikagoLocate(image, size, &d));
 	CHECK(d.start == 0x080787AC && d.tick == 0x08078554 && d.state == 0x03000770);
+	CHECK(d.layout.control == 0x23C && !d.layout.mixesInTick);
 	free(image);
 }
 
@@ -202,7 +213,8 @@ static void srw_effects_go_to_the_effects_shadow(void) {
 // silent without the driver's "some effect plays" flag.
 static void hikago_shadow_keeps_its_mixer_and_effects(void) {
 	struct mCore* core = mainCore();
-	struct RealtimeBgmHikago d = { .start = BGM_STUB_RETURN, .tick = BGM_STUB_RETURN, .state = HIKAGO, .park = BGM_STUB_SPIN };
+	struct RealtimeBgmHikago d = { .start = BGM_STUB_RETURN, .tick = BGM_STUB_RETURN, .state = HIKAGO, .park = BGM_STUB_SPIN,
+		.layout = { .songData = 0x08, .effects = 0x15C, .effectCount = 8, .effectSize = 0x1C, .control = 0x23C, .fadeIn = 0x0D } };
 	struct RealtimeBgmEngine engine;
 	RealtimeBgmHikagoEngine(core, &d, &engine);
 	struct RealtimeBgm* bgm = RealtimeBgmCreate(core, rom, sizeof(rom), &engine, 65536);
@@ -226,15 +238,104 @@ static void hikago_shadow_keeps_its_mixer_and_effects(void) {
 	RetroAuxCoreDestroy(core);
 }
 
+static struct RealtimeBgm* createHikago1(struct mCore* core, uint32_t tick) {
+	struct RealtimeBgmHikago d = { .start = BGM_STUB_RETURN, .tick = tick, .state = HIKAGO, .park = BGM_STUB_SPIN,
+		.layout = { .songData = 0x04, .effects = 0xF8, .effectCount = 6, .effectSize = 0x18, .control = 0x188, .fadeIn = 0x0C, .mixesInTick = true } };
+	struct RealtimeBgmEngine engine;
+	RealtimeBgmHikagoEngine(core, &d, &engine);
+	return RealtimeBgmCreate(core, rom, sizeof(rom), &engine, 65536);
+}
+
+// Game 1 mixes for thousands of cycles in tick() while the DMA1 interrupt counts: masked there, the counter
+// falls behind and the buffer plays past its end. One that lands on the return must not lose the call either.
+static void hikago1_counts_through_its_mixer(void) {
+	static const uint16_t slowTick[] = {
+		0x2080, 0x0140, // movs r0, #0x80; lsls r0, #5: 4096 turns
+		0x3801, 0xD1FD, // subs r0, #1; bne
+		0x4770,         // bx lr
+	};
+	static const uint32_t handler[] = { // counts at 0x03000000, acknowledges DMA1
+		0xE3A01403, 0xE5910000, 0xE2800001, 0xE5810000, // mov r1, #0x03000000; ldr r0, [r1]; add r0, #1; str r0, [r1]
+		0xE3A01404, 0xE2811C02, 0xE3A00C02, 0xE1C100B2, // mov r1, #0x04000000; add r1, #0x200; mov r0, #0x200; strh r0, [r1, #2]
+		0xE12FFF1E,                                     // bx lr
+	};
+	memcpy(&rom[0x140], slowTick, sizeof(slowTick));
+	memcpy(&rom[0x300], handler, sizeof(handler));
+	struct mCore* core = mainCore();
+	struct RealtimeBgm* bgm = createHikago1(core, 0x08000140);
+	core->busWrite32(core, 0x03007FFC, 0x08000300);
+	core->busWrite32(core, HIKAGO + 0x04, SONG_START);
+	core->busWrite16(core, HIKAGO + 0x188, 0x4080);
+	// Direct Sound at 21 kHz from timer 0, fed by DMA1: an interrupt every 16 samples.
+	core->busWrite16(core, 0x04000084, 0x80);
+	core->busWrite16(core, 0x04000082, 0x0304);
+	core->busWrite32(core, 0x040000BC, 0x03002000);
+	core->busWrite32(core, 0x040000C0, 0x040000A0);
+	core->busWrite32(core, 0x040000C4, 0xF6000004);
+	core->busWrite16(core, 0x04000100, 0xFCE1);
+	core->busWrite16(core, 0x04000102, 0x80);
+	RealtimeBgmSetSpeed(bgm, 4, true);
+	mainFrame(core, bgm);
+	CHECK(RealtimeBgmActive(bgm));
+	struct mCore* music = RealtimeBgmShadowForTesting(bgm, false);
+	RealtimeBgmRun(bgm, 1); // the first refills fill an empty FIFO
+	uint32_t before = music->busRead32(music, 0x03000000);
+	for (int i = 0; i < 60; ++i) {
+		RealtimeBgmRun(bgm, 1);
+	}
+	// 280896 cycles a frame / (799 * 16) a buffer refill = 21.97
+	uint32_t counted = music->busRead32(music, 0x03000000) - before;
+	CHECK(RealtimeBgmStatus(bgm) == RETRO_BGM_OK);
+	CHECK(counted >= 1316 && counted <= 1320);
+	RealtimeBgmDestroy(bgm);
+	RetroAuxCoreDestroy(core);
+}
+
+// After a jingle the game goes back to its song where it left it: a start the shadow never sees as one.
+static void hikago_resumes_a_song(void) {
+	struct mCore* core = mainCore();
+	struct RealtimeBgm* bgm = createHikago1(core, BGM_STUB_RETURN);
+	core->busWrite32(core, HIKAGO + 0x04, SONG_START);
+	core->busWrite16(core, HIKAGO + 0x188, 0x4080);
+	core->busWrite16(core, HIKAGO + 0x18E, 24);
+	((struct GBA*) core->board)->memory.io[GBA_REG(DMA1CNT_HI)] = 0xF600;
+	RealtimeBgmSetSpeed(bgm, 4, true);
+	mainFrame(core, bgm);
+	struct mCore* music = RealtimeBgmShadowForTesting(bgm, false);
+	CHECK(music->busRead16(music, HIKAGO + 0x18A) == 0xFFFF);
+	core->busWrite16(core, HIKAGO + 0x188, 0); // the jingle is over
+	mainFrame(core, bgm);
+	core->busWrite32(core, HIKAGO, 460);
+	core->busWrite32(core, HIKAGO + 0x04, SONG_LATER);
+	core->busWrite16(core, HIKAGO + 0x18E, 23);
+	core->busWrite16(core, HIKAGO + 0x188, 0x6080); // still ticking forward
+	mainFrame(core, bgm);
+	RealtimeBgmRun(bgm, 1);
+	CHECK(music->busRead32(music, HIKAGO + 0x04) == SONG_START);
+	core->busWrite16(core, HIKAGO + 0x188, 0x4080);
+	mainFrame(core, bgm);
+	RealtimeBgmRun(bgm, 1);
+	CHECK(music->busRead32(music, HIKAGO) == 460);
+	CHECK(music->busRead32(music, HIKAGO + 0x04) == SONG_LATER);
+	CHECK(music->busRead16(music, HIKAGO + 0x18E) == 23);
+	CHECK((music->busRead16(music, HIKAGO + 0x188) & 0x40C1) == 0x4080);
+	CHECK(music->busRead16(music, HIKAGO + 0x18A) == 0xFFFF); // not from its start
+	RealtimeBgmDestroy(bgm);
+	RetroAuxCoreDestroy(core);
+}
+
 int main(void) {
 	bgmBuildRom(rom);
 	locate_translated_srw_a();
 	locate_srw_j();
+	locate_hikago1();
 	locate_hikago2();
 	srw_waits_for_the_driver();
 	srw_replays_a_restarted_song();
 	srw_effects_go_to_the_effects_shadow();
 	hikago_shadow_keeps_its_mixer_and_effects();
+	hikago1_counts_through_its_mixer();
+	hikago_resumes_a_song();
 	if (failures) {
 		fprintf(stderr, "realtime-bgm-gba: %d failure(s)\n", failures);
 		return 1;
