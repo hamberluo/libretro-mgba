@@ -52,9 +52,9 @@ void RetroRewindFrame(struct RetroRewind* rewind, struct mCore* core) {
 	struct VFile* slot = rewind->slots[rewind->head];
 	slot->truncate(slot, 0);
 	slot->seek(slot, 0, SEEK_SET);
-	// No SAVESTATE_SAVEDATA: retro_unserialize never restores the battery save
-	// either, so a rewind must not roll it back.
-	if (!mCoreSaveStateNamed(core, slot, SAVESTATE_RTC)) {
+	// The battery save goes with the memory, as in retro_serialize: a game that
+	// checks one against the other fails when only one is rolled back.
+	if (!mCoreSaveStateNamed(core, slot, SAVESTATE_SAVEDATA | SAVESTATE_RTC)) {
 		// When the ring is full this slot held the oldest snapshot.
 		if (rewind->count == rewind->capacity) {
 			--rewind->count;

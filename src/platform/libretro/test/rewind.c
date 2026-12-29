@@ -12,6 +12,8 @@
 #include "../rewind.h"
 #include "link-rom.h"
 
+#include <mgba/internal/gba/memory.h>
+
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -65,6 +67,13 @@ int main(void) {
 	CHECK(RetroRewindStep(&rewind, core, 1) == 1, "50 frames back did not count as a second");
 	CHECK(core->frameCounter(core) == start + 60 * 3, "the half-second step landed on frame %u, want %u",
 	      core->frameCounter(core) - start, 60 * 3);
+
+	core->busWrite8(core, GBA_BASE_SRAM, 1);
+	run(core, &rewind, 60);
+	core->busWrite8(core, GBA_BASE_SRAM, 2);
+	run(core, &rewind, 60);
+	CHECK(RetroRewindStep(&rewind, core, 1) == 1 && core->busRead8(core, GBA_BASE_SRAM) == 1,
+	      "the battery save did not go back with the game");
 
 	run(core, &rewind, 120);
 	RetroRewindClear(&rewind);
