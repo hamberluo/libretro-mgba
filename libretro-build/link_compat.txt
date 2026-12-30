@@ -140,3 +140,5 @@ c19515ff8275a62f 3b52706bfa2141f6
 f5803a4e1634d745 3b52706bfa2141f6
 # Rewind snapshots carry the battery save (rewind.c only): a linked game never captures or rewinds. link-compat passes.
 0dddba66775047ae 3b52706bfa2141f6
+# Tilt and gyro scales (libretro.c _updateRotation only): link cores read a fixed neutral rotation (link.c). link-compat passes.
+fcd4627b84e9445f 3b52706bfa2141f6

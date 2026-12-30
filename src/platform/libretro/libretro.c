@@ -3099,11 +3099,15 @@ static void _updateRotation(struct mRotationSource* source) {
 	gyroZ = 0;
 	_initSensors();
 	if (tiltEnabled) {
-		tiltX = sensorGetCallback(0, RETRO_SENSOR_ACCELEROMETER_X) * 3e8f;
-		tiltY = sensorGetCallback(0, RETRO_SENSOR_ACCELEROMETER_Y) * -3e8f;
+		// GoGBA sends m/s^2, RetroArch g. Upstream's 3e8 per g suits MBC7 (143 steps, the
+		// cartridge gives about 112) but is weak on GBA; 4.8e8 is 115 steps, as Pizza Boy.
+		float scale = (core->platform(core) == mPLATFORM_GB ? 3e8f : 4.8e8f) / 9.80665f;
+		tiltX = sensorGetCallback(0, RETRO_SENSOR_ACCELEROMETER_X) * scale;
+		tiltY = sensorGetCallback(0, RETRO_SENSOR_ACCELEROMETER_Y) * -scale;
 	}
 	if (gyroEnabled) {
-		gyroZ = sensorGetCallback(0, RETRO_SENSOR_GYROSCOPE_Z) * -5.5e8f;
+		// 61 steps per rad/s, as Pizza Boy's default; upstream's 5.5e8 is far too sensitive
+		gyroZ = sensorGetCallback(0, RETRO_SENSOR_GYROSCOPE_Z) * -1.28e8f;
 	}
 }
 
